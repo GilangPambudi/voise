@@ -162,9 +162,7 @@ pub fn segmented_control<T: Copy + PartialEq>(
                             StrokeKind::Inside,
                         );
                     }
-                    let text_color = if selected {
-                        tokens.fg.gamma_multiply(alpha)
-                    } else if enabled && resp.hovered() {
+                    let text_color = if selected || (enabled && resp.hovered()) {
                         tokens.fg.gamma_multiply(alpha)
                     } else {
                         tokens.muted.gamma_multiply(alpha)
