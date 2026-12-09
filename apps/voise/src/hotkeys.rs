@@ -308,9 +308,10 @@ mod imp {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+        KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
         TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_INPUT,
-        WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
     use windows_core::PCWSTR;
 
@@ -328,6 +329,20 @@ mod imp {
 
     const PTT_POLL_TIMER_ID: usize = 1;
     const PTT_POLL_INTERVAL_MS: u32 = 100;
+    const REASSERT_TIMER_ID: usize = 2;
+    const REASSERT_INTERVAL_MS: u32 = 1000;
+
+    static REASSERT_LOGGED: AtomicBool = AtomicBool::new(false);
+
+    fn register_raw_input(hwnd: HWND) -> windows_core::Result<()> {
+        let rid = RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        };
+        unsafe { RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32) }
+    }
 
     #[link(name = "wtsapi32", kind = "raw-dylib")]
     unsafe extern "system" {
@@ -362,6 +377,21 @@ mod imp {
 
     unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
+            WM_TIMER if wparam.0 == REASSERT_TIMER_ID => {
+                match register_raw_input(hwnd) {
+                    Ok(()) => {
+                        if !REASSERT_LOGGED.swap(true, Ordering::Relaxed) {
+                            log::info!("hotkey raw input registration re-asserted");
+                        }
+                    }
+                    Err(e) => {
+                        if !REASSERT_LOGGED.swap(true, Ordering::Relaxed) {
+                            log::warn!("hotkey raw input re-registration failed: {e}");
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == PTT_POLL_TIMER_ID => {
                 THREAD_CTX.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut()
@@ -447,6 +477,7 @@ mod imp {
             }
             WM_DESTROY => {
                 let _ = unsafe { KillTimer(Some(hwnd), PTT_POLL_TIMER_ID) };
+                let _ = unsafe { KillTimer(Some(hwnd), REASSERT_TIMER_ID) };
                 unsafe { WTSUnRegisterSessionNotification(hwnd.0) };
                 unsafe { PostQuitMessage(0) };
                 LRESULT(0)
@@ -505,15 +536,15 @@ mod imp {
 
                     let hwnd = match unsafe {
                         CreateWindowExW(
-                            WINDOW_EX_STYLE(0),
+                            WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
                             PCWSTR(class_name.as_ptr()),
                             PCWSTR::null(),
-                            WINDOW_STYLE(0),
+                            WINDOW_STYLE(WS_POPUP.0),
                             0,
                             0,
                             0,
                             0,
-                            Some(HWND_MESSAGE),
+                            None,
                             None,
                             Some(hinstance),
                             None,
@@ -526,19 +557,23 @@ mod imp {
                         }
                     };
 
-                    let rid = RAWINPUTDEVICE {
-                        usUsagePage: 0x01,
-                        usUsage: 0x06,
-                        dwFlags: RIDEV_INPUTSINK,
-                        hwndTarget: hwnd,
-                    };
-                    if let Err(e) = unsafe {
-                        RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32)
-                    } {
+                    if let Err(e) = register_raw_input(hwnd) {
                         let _ = unsafe { DestroyWindow(hwnd) };
                         let _ = init_tx.send(Err(e.to_string()));
                         return;
                     }
+                    unsafe { SetTimer(Some(hwnd), REASSERT_TIMER_ID, REASSERT_INTERVAL_MS, None) };
+
+                    let loaded = THREAD_CTX.with(|cell| {
+                        cell.try_borrow().ok().and_then(|g| {
+                            g.as_ref()
+                                .and_then(|c| c.shortcuts.read().ok().map(|m| m.bindings.len()))
+                        })
+                    });
+                    log::info!(
+                        "hotkey thread started with {} bindings",
+                        loaded.unwrap_or(0)
+                    );
 
                     if unsafe { WTSRegisterSessionNotification(hwnd.0, 0) } == 0 {
                         log::warn!("WTSRegisterSessionNotification failed");
@@ -701,6 +736,107 @@ mod tests {
             Some(HotkeyEvent::PttChanged(false))
         );
         assert_eq!(sm.poll_ptt_release(&map, |_| false), None);
+    }
+
+    fn any_alt_q() -> KeyCombo {
+        KeyCombo {
+            modifiers: ModifierMask {
+                any_alt: true,
+                ..ModifierMask::NONE
+            },
+            key: KeyCode::Q,
+        }
+    }
+
+    fn mute_and_ptt_map() -> ShortcutMap {
+        let mut map = ShortcutMap::default();
+        map.set_binding(ShortcutAction::MuteToggle, any_alt_q());
+        map.set_binding(ShortcutAction::PushToTalk, KeyCombo::single(KeyCode::Q));
+        map
+    }
+
+    #[test]
+    fn plain_q_as_ptt_fires_press_and_release_without_modifiers() {
+        let mut map = ShortcutMap::default();
+        map.set_binding(ShortcutAction::PushToTalk, KeyCombo::single(KeyCode::Q));
+        let mut sm = KeyboardStateMachine::new();
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::PttChanged(true)), None)
+        );
+        assert_eq!(sm.handle_raw_key(0x51, 0x10, 0, false, &map), (None, None));
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map),
+            (Some(HotkeyEvent::PttChanged(false)), None)
+        );
+    }
+
+    #[test]
+    fn alt_q_mute_does_not_trigger_ptt_but_plain_q_still_does() {
+        let map = mute_and_ptt_map();
+        let mut sm = KeyboardStateMachine::new();
+        assert_eq!(sm.handle_raw_key(0x12, 0x38, 0, false, &map), (None, None));
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::Action(ShortcutAction::MuteToggle)), None)
+        );
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map),
+            (None, None)
+        );
+        assert_eq!(
+            sm.handle_raw_key(0x12, 0x38, RI_KEY_BREAK_FLAG, false, &map),
+            (None, None)
+        );
+        assert!(!sm.ptt_down);
+
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::PttChanged(true)), None)
+        );
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map),
+            (Some(HotkeyEvent::PttChanged(false)), None)
+        );
+    }
+
+    #[test]
+    fn any_alt_matches_left_and_right_alt() {
+        let map = mute_and_ptt_map();
+        let mut sm = KeyboardStateMachine::new();
+        let _ = sm.handle_raw_key(0x12, 0x38, RI_KEY_E0_FLAG, false, &map);
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::Action(ShortcutAction::MuteToggle)), None)
+        );
+        let _ = sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map);
+        let _ = sm.handle_raw_key(0x12, 0x38, RI_KEY_E0_FLAG | RI_KEY_BREAK_FLAG, false, &map);
+
+        let _ = sm.handle_raw_key(0xA4, 0x38, 0, false, &map);
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::Action(ShortcutAction::MuteToggle)), None)
+        );
+    }
+
+    #[test]
+    fn machine_leaves_recording_mode_after_binding_is_captured() {
+        let mut map = ShortcutMap::default();
+        let mut sm = KeyboardStateMachine::new();
+        let _ = sm.handle_raw_key(0x12, 0x38, 0, true, &map);
+        let (ev, combo) = sm.handle_raw_key(0x51, 0x10, 0, true, &map);
+        assert_eq!(ev, None);
+        let combo = combo.expect("captured combo");
+        map.set_binding(ShortcutAction::MuteToggle, combo);
+
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map),
+            (None, None)
+        );
+        assert_eq!(
+            sm.handle_raw_key(0x51, 0x10, 0, false, &map),
+            (Some(HotkeyEvent::Action(ShortcutAction::MuteToggle)), None)
+        );
     }
 
     #[test]

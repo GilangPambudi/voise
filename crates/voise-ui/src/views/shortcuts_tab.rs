@@ -1,11 +1,20 @@
 use crate::state::{ShortcutsSubTab, UiState};
 use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_regular, font_semibold};
 use crate::widgets::cards::{
-    KeybindAction, card_frame, dimmed_group, ghost_button, keybind_chip, segmented_control,
-    shortcut_card_frame, two_column_row,
+    KeybindAction, card_frame, dimmed_group, ghost_button_styled, keybind_chip,
+    segmented_control_styled, shortcut_card_frame, two_column_row,
 };
-use egui::{Align, CornerRadius, Frame, Key, Layout, Margin, Stroke, Ui, pos2, vec2};
+use egui::epaint::text::LayoutJob;
+use egui::{
+    Align, Color32, CornerRadius, FontId, Frame, Galley, Key, Layout, Margin, Rect, Sense, Stroke,
+    Ui, pos2, vec2,
+};
+use std::sync::Arc;
 use voise_core::{EngineCommand, KeyCode, KeyCombo, ModifierMask, ShortcutAction};
+
+const ROW_H: f32 = 52.0;
+const CHIP_W: f32 = 132.0;
+const CHIP_H: f32 = 32.0;
 
 fn map_egui_key(key: Key) -> Option<KeyCode> {
     match key {
@@ -162,50 +171,77 @@ fn shortcut_row(ui: &mut Ui, state: &mut UiState, action: ShortcutAction, disabl
     let is_recording = state.recording_action == Some(action);
     let subtitle = action_subtitle(action, state.config.shortcuts.ptt_release_delay_ms);
 
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 44.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(
-                    egui::RichText::new(action.display_label())
-                        .font(font_medium(13.0))
-                        .color(if disabled { tokens.faint } else { tokens.fg }),
-                );
-                if let Some(sub) = subtitle {
-                    ui.label(
-                        egui::RichText::new(sub)
-                            .font(font_mono_medium(11.0))
-                            .color(tokens.faint),
-                    );
-                }
-            });
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                match keybind_chip(ui, &tokens, bound.as_deref(), is_recording, disabled) {
-                    KeybindAction::None => {}
-                    KeybindAction::StartRecording => {
-                        state.set_recording_action(Some(action));
-                    }
-                    KeybindAction::CancelRecording => {
-                        state.set_recording_action(None);
-                    }
-                    KeybindAction::Clear => {
-                        state.config.shortcuts.clear_binding(action);
-                        if action == ShortcutAction::PushToTalk {
-                            state.send_engine(EngineCommand::SetPushToTalkMode {
-                                enabled: false,
-                                release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
-                            });
-                        }
-                        state.shortcut_conflict_notice = None;
-                        state.mark_config_dirty();
-                    }
-                }
-            });
-        },
+    let (row_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let chip_rect = Rect::from_min_size(
+        pos2(
+            row_rect.right() - CHIP_W,
+            row_rect.center().y - CHIP_H * 0.5,
+        ),
+        vec2(CHIP_W, CHIP_H),
     );
+    let text_w = (row_rect.width() - CHIP_W - 12.0).max(40.0);
+
+    let title = truncated_galley(
+        ui,
+        action.display_label().to_owned(),
+        font_medium(13.0),
+        if disabled { tokens.faint } else { tokens.fg },
+        text_w,
+    );
+    let sub = subtitle
+        .map(|s| truncated_galley(ui, s, font_mono_medium(11.0), tokens.faint, text_w));
+    let block_h = title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 2.0);
+    let top = row_rect.center().y - block_h * 0.5;
+    let title_h = title.size().y;
+    ui.painter()
+        .galley(pos2(row_rect.left(), top), title, tokens.fg);
+    if let Some(g) = sub {
+        ui.painter()
+            .galley(pos2(row_rect.left(), top + title_h + 2.0), g, tokens.faint);
+    }
+
+    let chip_id = ui.scope_id().with(action.display_label());
+    match keybind_chip(
+        ui,
+        &tokens,
+        chip_rect,
+        chip_id,
+        bound.as_deref(),
+        is_recording,
+        disabled,
+    ) {
+        KeybindAction::None => {}
+        KeybindAction::StartRecording => {
+            state.set_recording_action(Some(action));
+        }
+        KeybindAction::CancelRecording => {
+            state.set_recording_action(None);
+        }
+        KeybindAction::Clear => {
+            state.config.shortcuts.clear_binding(action);
+            if action == ShortcutAction::PushToTalk {
+                state.send_engine(EngineCommand::SetPushToTalkMode {
+                    enabled: false,
+                    release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
+                });
+            }
+            state.shortcut_conflict_notice = None;
+            state.mark_config_dirty();
+        }
+    }
+}
+
+fn truncated_galley(
+    ui: &Ui,
+    text: String,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple(text, font, color, width);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.painter().layout_job(job)
 }
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
@@ -214,7 +250,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
 
     ui.horizontal(|ui| {
-        segmented_control(
+        segmented_control_styled(
             ui,
             &tokens,
             &mut state.shortcuts_sub_tab,
@@ -223,10 +259,11 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 (ShortcutsSubTab::MyShortcuts, "My shortcuts · Soon"),
             ],
             false,
+            true,
         );
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ghost_button(ui, &tokens, "Clear all") {
+            if ghost_button_styled(ui, &tokens, "Clear all", true) {
                 state.set_recording_action(None);
                 state.config.shortcuts.clear_all();
                 state.shortcut_conflict_notice = None;

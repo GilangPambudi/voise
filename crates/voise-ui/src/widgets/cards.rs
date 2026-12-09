@@ -49,6 +49,15 @@ pub fn two_column_row<S>(
 }
 
 pub fn ghost_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str) -> bool {
+    ghost_button_styled(ui, tokens, label, false)
+}
+
+pub fn ghost_button_styled(ui: &mut Ui, tokens: &ThemeTokens, label: &str, pill: bool) -> bool {
+    let radius = if pill {
+        CornerRadius::same(17)
+    } else {
+        CornerRadius::same(9)
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font_medium(13.0), tokens.fg);
@@ -64,10 +73,10 @@ pub fn ghost_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str) -> bool {
             tokens.surface
         };
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(9), fill);
+        painter.rect_filled(rect, radius, fill);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(9),
+            radius,
             Stroke::new(1.0, tokens.border),
             StrokeKind::Inside,
         );
@@ -89,6 +98,27 @@ pub fn segmented_control<T: Copy + PartialEq>(
     options: &[(T, &str)],
     full_width: bool,
 ) -> bool {
+    segmented_control_styled(ui, tokens, current, options, full_width, false)
+}
+
+pub fn segmented_control_styled<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    tokens: &ThemeTokens,
+    current: &mut T,
+    options: &[(T, &str)],
+    full_width: bool,
+    pill: bool,
+) -> bool {
+    let outer_radius = if pill {
+        CornerRadius::same(17)
+    } else {
+        CornerRadius::same(9)
+    };
+    let inner_radius = if pill {
+        CornerRadius::same(14)
+    } else {
+        CornerRadius::same(6)
+    };
     let mut changed = false;
     let enabled = ui.is_enabled();
     let count = options.len().max(1);
@@ -159,10 +189,10 @@ pub fn segmented_control<T: Copy + PartialEq>(
             tokens.surface
         };
         let painter = ui.painter();
-        painter.rect_filled(outer_rect, CornerRadius::same(9), outer_fill);
+        painter.rect_filled(outer_rect, outer_radius, outer_fill);
         painter.rect_stroke(
             outer_rect,
-            CornerRadius::same(9),
+            outer_radius,
             Stroke::new(1.0, tokens.border),
             StrokeKind::Inside,
         );
@@ -178,7 +208,7 @@ pub fn segmented_control<T: Copy + PartialEq>(
         {
             painter.rect_filled(
                 seg_rects[h_idx],
-                CornerRadius::same(6),
+                inner_radius,
                 tokens.surface_hover.gamma_multiply(0.45),
             );
         }
@@ -192,11 +222,11 @@ pub fn segmented_control<T: Copy + PartialEq>(
         } else {
             tokens.surface_hover
         };
-        painter.rect_filled(pill_rect, CornerRadius::same(6), pill_fill);
+        painter.rect_filled(pill_rect, inner_radius, pill_fill);
         if full_width {
             painter.rect_stroke(
                 pill_rect,
-                CornerRadius::same(6),
+                inner_radius,
                 Stroke::new(1.0, tokens.border),
                 StrokeKind::Inside,
             );
@@ -233,6 +263,8 @@ pub enum KeybindAction {
 pub fn keybind_chip(
     ui: &mut Ui,
     tokens: &ThemeTokens,
+    rect: Rect,
+    id: egui::Id,
     bound_label: Option<&str>,
     recording: bool,
     disabled: bool,
@@ -250,24 +282,15 @@ pub fn keybind_chip(
     };
 
     let has_clear = !recording && !disabled && bound_label.is_some() && enabled;
-    let min_w = if recording {
-        148.0
-    } else if disabled {
-        56.0
-    } else if bound_label.is_some() {
-        (display_text.len() as f32 * 7.6 + if has_clear { 38.0 } else { 22.0 }).max(72.0)
-    } else {
-        118.0
-    };
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(min_w, 28.0), Sense::click());
+    let radius = CornerRadius::same((rect.height() * 0.5).round() as u8);
+    let resp = ui.interact(rect, id, Sense::click());
     if enabled && resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
 
     let clear_rect = if has_clear {
         Some(Rect::from_min_max(
-            pos2(rect.right() - 24.0, rect.top()),
+            pos2(rect.right() - 30.0, rect.top()),
             rect.max,
         ))
     } else {
@@ -307,22 +330,28 @@ pub fn keybind_chip(
             )
         };
 
-        painter.rect_filled(rect, CornerRadius::same(7), fill);
+        painter.rect_filled(rect, radius, fill);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(7),
+            radius,
             Stroke::new(1.0, stroke_color),
             StrokeKind::Inside,
         );
 
         if !recording && !disabled && bound_label.is_none() {
+            let text_w = painter
+                .layout_no_wrap(display_text.to_owned(), font_medium(12.0), text_color)
+                .size()
+                .x;
+            let total_w = 13.0 + 6.0 + text_w;
+            let start_x = rect.center().x - total_w * 0.5;
             let icon_rect = Rect::from_center_size(
-                pos2(rect.left() + 14.0, rect.center().y),
+                pos2(start_x + 6.5, rect.center().y),
                 vec2(13.0, 13.0),
             );
             draw_keyboard(painter, icon_rect, text_color, 1.4);
             painter.text(
-                pos2(rect.left() + 26.0, rect.center().y),
+                pos2(start_x + 19.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 display_text,
                 font_medium(12.0),
