@@ -27,7 +27,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use voise_audio::AudioEngineHandle;
 use voise_core::{
     AtomicTelemetry, DenoiserEngine, EngineCommand, EngineEvent, KeyCombo, ShortcutAction,
-    VoiseConfig,
+    VOISE_MICROPHONE_NAME, VoiseConfig,
 };
 use voise_ui::{BundledFonts, HostUiSync, UiOutboundAction, VoiseUiApp};
 
@@ -93,6 +93,75 @@ impl SingleInstanceGuard {
     }
 }
 
+const RENAME_ENDPOINT_FLAG: &str = "--rename-endpoint";
+
+#[cfg(target_os = "windows")]
+fn rename_endpoint_elevated_mode() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let pos = args.iter().position(|a| a == RENAME_ENDPOINT_FLAG)?;
+    let (Some(endpoint_id), Some(name)) = (args.get(pos + 1), args.get(pos + 2)) else {
+        return Some(1);
+    };
+    match voise_audio::windows::endpoint_name::rename_endpoint(endpoint_id, name) {
+        Ok(()) => Some(0),
+        Err(_) => Some(1),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn rename_endpoint_elevated_mode() -> Option<i32> {
+    std::env::args()
+        .any(|a| a == RENAME_ENDPOINT_FLAG)
+        .then_some(1)
+}
+
+#[cfg(target_os = "windows")]
+fn run_elevated_rename(endpoint_id: &str, name: &str) -> Result<u32, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows_core::{PCWSTR, w};
+
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let file: Vec<u16> = exe
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let params: Vec<u16> = format!("{RENAME_ENDPOINT_FLAG} \"{endpoint_id}\" \"{name}\"")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())?;
+    if info.hProcess.is_invalid() {
+        return Err("elevated process handle unavailable".to_owned());
+    }
+    unsafe {
+        WaitForSingleObject(info.hProcess, 30_000);
+        let mut code = 0u32;
+        let result = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        result.map_err(|e| e.to_string())?;
+        Ok(code)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn run_elevated_rename(_endpoint_id: &str, _name: &str) -> Result<u32, String> {
+    Err("unsupported platform".to_owned())
+}
+
 fn init_logging() {
     let Some(dirs) = ProjectDirs::from("dev", "pambudi", "Voise") else {
         return;
@@ -148,6 +217,8 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
             let tray_events = TrayIconEvent::receiver();
             let menu_events = MenuEvent::receiver();
             let mem_tick = tick(Duration::from_secs(1));
+            let (rename_done_tx, rename_done_rx) = crossbeam_channel::bounded::<()>(1);
+            let mut rename_in_flight = false;
 
             let send_audio = |cmd: EngineCommand| {
                 if let Some(engine) = audio.as_ref() {
@@ -273,7 +344,38 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 args.telemetry.set_working_set_mb(memory::working_set_mb());
                                 egui_ctx.request_repaint();
                             }
+                            UiOutboundAction::RenameVirtualMic { endpoint_id } => {
+                                if rename_in_flight {
+                                    continue;
+                                }
+                                rename_in_flight = true;
+                                let done_tx = rename_done_tx.clone();
+                                let spawned = thread::Builder::new()
+                                    .name("voise-rename-mic".to_owned())
+                                    .spawn(move || {
+                                        match run_elevated_rename(
+                                            &endpoint_id,
+                                            VOISE_MICROPHONE_NAME,
+                                        ) {
+                                            Ok(0) => info!("virtual mic renamed"),
+                                            Ok(code) => warn!(
+                                                "virtual mic rename exited with code {code}"
+                                            ),
+                                            Err(err) => warn!("virtual mic rename failed: {err}"),
+                                        }
+                                        let _ = done_tx.send(());
+                                    });
+                                if let Err(err) = spawned {
+                                    warn!("failed to spawn rename thread: {err}");
+                                    rename_in_flight = false;
+                                }
+                            }
                         }
+                    }
+                    recv(rename_done_rx) -> _ => {
+                        rename_in_flight = false;
+                        send_audio(EngineCommand::RefreshDevices);
+                        egui_ctx.request_repaint();
                     }
                     recv(args.hotkey_rx) -> msg => {
                         let Ok(ev) = msg else {
@@ -492,6 +594,10 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
 }
 
 fn main() -> eframe::Result {
+    if let Some(code) = rename_endpoint_elevated_mode() {
+        std::process::exit(code);
+    }
+
     let Some(_instance_guard) = SingleInstanceGuard::acquire() else {
         return Ok(());
     };

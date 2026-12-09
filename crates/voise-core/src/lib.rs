@@ -9,7 +9,10 @@ pub mod telemetry;
 
 pub use commands::{EngineCommand, EngineEvent};
 pub use config::{ConfigError, ConfigLoadResult, VoiseConfig};
-pub use devices::{AudioDeviceInfo, DeviceInventory, DeviceKind, ModelLoadState, RouteStatus};
+pub use devices::{
+    AudioDeviceInfo, DeviceInventory, DeviceKind, ModelLoadState, RouteStatus,
+    VOISE_MICROPHONE_NAME,
+};
 pub use dsp_params::{
     DenoiserEngine, EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE, MixerGains,
     NoiseGateParams, PresetId, ThemeMode,

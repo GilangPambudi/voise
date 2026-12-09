@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod endpoint_name;
 pub mod hotplug;
 pub mod render;
 pub mod sessions;

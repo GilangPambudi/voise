@@ -180,9 +180,7 @@ mod windows_runner {
         id_handle: &Arc<Mutex<Option<String>>>,
     ) {
         let virt_cap = inventory
-            .capture
-            .iter()
-            .find(|d| DeviceInventory::is_virtual_loopback_capture_name(&d.name))
+            .find_virtual_loopback_capture()
             .map(|d| d.id.clone());
         if let Ok(mut guard) = id_handle.lock() {
             *guard = virt_cap;

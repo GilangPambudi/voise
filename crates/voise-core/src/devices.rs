@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub const VOISE_MICROPHONE_NAME: &str = "Voise Microphone";
+const VOISE_MICROPHONE_NAME_LOWER: &str = "voise microphone";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
@@ -50,6 +53,19 @@ impl DeviceInventory {
     pub fn is_virtual_loopback_capture_name(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         lower.contains("cable output")
+            || lower.contains("vb-audio virtual cable")
+            || lower.contains(VOISE_MICROPHONE_NAME_LOWER)
+    }
+
+    pub fn is_voise_microphone_name(name: &str) -> bool {
+        name.to_ascii_lowercase()
+            .starts_with(VOISE_MICROPHONE_NAME_LOWER)
+    }
+
+    pub fn find_virtual_loopback_capture(&self) -> Option<&AudioDeviceInfo> {
+        self.capture
+            .iter()
+            .find(|d| Self::is_virtual_loopback_capture_name(&d.name))
     }
 
     pub fn is_third_party_virtual_capture_name(name: &str) -> bool {
@@ -230,6 +246,45 @@ mod tests {
         assert_eq!(
             legacy.detect_virtual_sink().map(|d| d.id.as_str()),
             Some("old")
+        );
+    }
+
+    #[test]
+    fn renamed_cable_capture_is_still_loopback_and_never_physical() {
+        let mut inv = sample_inventory();
+        inv.capture[1].name = "Voise Microphone (VB-Audio Virtual Cable)".into();
+        assert!(DeviceInventory::is_virtual_loopback_capture_name(
+            &inv.capture[1].name
+        ));
+        assert!(DeviceInventory::is_voise_microphone_name(
+            &inv.capture[1].name
+        ));
+        assert!(!DeviceInventory::is_voise_microphone_name(
+            "CABLE Output (VB-Audio Virtual Cable)"
+        ));
+        assert_eq!(
+            inv.find_virtual_loopback_capture().map(|d| d.id.as_str()),
+            Some("cap-vbc")
+        );
+        assert!(inv.is_loopback_conflict("cap-vbc", "ren-vbc"));
+        assert!(!inv.is_loopback_conflict("cap-kiip", "ren-vbc"));
+        assert_eq!(
+            inv.default_physical_capture().map(|d| d.id.as_str()),
+            Some("cap-kiip")
+        );
+    }
+
+    #[test]
+    fn renamed_cable_capture_does_not_disturb_render_detection() {
+        let mut inv = sample_inventory();
+        inv.capture[1].name = "Voise Microphone (VB-Audio Virtual Cable)".into();
+        assert_eq!(
+            inv.detect_virtual_sink().map(|d| d.id.as_str()),
+            Some("ren-vbc")
+        );
+        assert_eq!(
+            inv.default_monitor_render().map(|d| d.id.as_str()),
+            Some("ren-hp")
         );
     }
 

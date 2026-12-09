@@ -29,6 +29,7 @@ pub enum UiOutboundAction {
     RequestHideToTray,
     RequestQuit,
     RefreshStats,
+    RenameVirtualMic { endpoint_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

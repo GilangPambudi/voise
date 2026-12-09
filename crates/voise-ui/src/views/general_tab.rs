@@ -1,9 +1,9 @@
 use crate::state::{UiOutboundAction, UiState};
 use crate::theme::{ThemeTokens, font_regular, font_semibold};
-use crate::widgets::cards::{card_frame, two_column_row};
+use crate::widgets::cards::{card_frame, ghost_button, two_column_row};
 use crate::widgets::toggle::pill_switch;
 use egui::{Align, ComboBox, Layout, Stroke, Ui, pos2};
-use voise_core::EngineCommand;
+use voise_core::{DeviceInventory, EngineCommand, VOISE_MICROPHONE_NAME};
 
 fn subtle_divider(ui: &mut Ui, tokens: &ThemeTokens, width: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
@@ -182,6 +182,33 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     .font(font_regular(13.0))
                     .color(tokens.muted),
                 );
+
+                let mic_endpoint = state
+                    .inventory
+                    .find_virtual_loopback_capture()
+                    .map(|d| (d.id.clone(), DeviceInventory::is_voise_microphone_name(&d.name)));
+
+                if let Some((endpoint_id, already_renamed)) = mic_endpoint {
+                    subtle_divider(ui, &tokens, inner_w);
+                    if already_renamed {
+                        ui.label(
+                            egui::RichText::new(format!("Mic name: {VOISE_MICROPHONE_NAME}"))
+                                .font(font_regular(13.0))
+                                .color(tokens.muted),
+                        );
+                    } else {
+                        if ghost_button(ui, &tokens, "Rename to Voise Microphone") {
+                            state.send_action(UiOutboundAction::RenameVirtualMic { endpoint_id });
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "Makes CABLE Output appear as Voise Microphone in Discord and other apps. Needs admin once.",
+                            )
+                            .font(font_regular(12.5))
+                            .color(tokens.muted),
+                        );
+                    }
+                }
             });
         },
     );
