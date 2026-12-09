@@ -3,6 +3,8 @@ name = "voise"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Voise"
+build = "build.rs"
 
 [[bin]]
 name = "voise"
@@ -21,6 +23,10 @@ simplelog.workspace = true
 mimalloc.workspace = true
 libmimalloc-sys.workspace = true
 tray-icon.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+ico.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows.workspace = true

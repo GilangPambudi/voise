@@ -3,6 +3,7 @@
 mod hotkeys;
 mod icons;
 mod memory;
+mod pixel_v;
 mod startup;
 mod tray;
 
