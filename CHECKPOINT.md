@@ -1,6 +1,8 @@
 # CHECKPOINT.md — Voise AI Continuity & Anti-Hallucination State
 
 > **MANDATORY:** Read this file first on every session start, worker dispatch, or post-compaction resume. Update this file after completing any milestone, changing a contract, or verifying a new fact.
+>
+> **MANDATORY (Master, 2026-12-10):** Every checkpoint update must also append to **Section 6 — Mistakes & Fixes Log**: what went wrong (code, CI, UI, or process), the root cause, the fix commit, and the lesson. Never report something as done, "persis mockup", or "rapi" before verifying it (CI green for code, a screenshot for UI).
 
 ## 1. Current State Snapshot
 
@@ -8,8 +10,9 @@
 - **Workspace Root:** `D:\Github\voise`
 - **Git Branch:** `main` (`origin` = `https://github.com/GilangPambudi/voise`, public)
 - **Current Phase:** **Phase 4 — Ready for Live Windows Hardware Testing (`voise.exe` built & downloaded)**
-- **Last Updated:** 2026-12-09
-- **Stage 3 Release Milestone (2026-12-09):** Full workspace (`voise-core`, `voise-dsp`, `voise-audio`, `voise-ui`, `apps/voise`) passed `cargo check`, `cargo clippy -- -D warnings`, `cargo test`, and `cargo build --release --bin voise` on GitHub Actions `windows-latest` run `48345164579` (commit `323b573`). Artifact `voise-windows-x64-323b573973799473f7f40520bd958ad86ae0f291` downloaded to `D:\Github\voise\dist\voise.exe` (`43.66 MB` standalone portable executable with embedded DeepFilterNet3 + RNNoise weights + bundled Figtree/JetBrains Mono fonts).
+- **Last Updated:** 2026-12-10
+- **Exe Identity Fix (2026-12-10):** Task Manager showed `voise.exe` with the generic exe icon and no name. Commit `578f00c` adds `apps/voise/build.rs` that renders the Pixel V into a multi-size `.ico` (16–256 px) at build time from the shared `src/pixel_v.rs` and embeds it plus `VERSIONINFO` (`FileDescription = "Voise"`) via `winresource`. CI run `48358730949` failed on one clippy lint (`M-14`), fixed in `8a4b92e`; CI run `48359132160` green (check, clippy, test, release). Downloaded `dist/voise.exe` verified: `VersionInfo.FileDescription = "Voise"`, embedded Pixel V icon extracted OK, process `Description = Voise`. Master's Task Manager reading on build `7304f65`: **92.7 MB** memory.
+- **Stage 3 & UI Polish Milestone (2026-12-09):** Full workspace passed `check`, `clippy -- -D warnings`, `test`, and release build on GitHub Actions `windows-latest` run `48356147763` (commit `7304f65`). Rounded `16px` inset layout shell (TMS GEU style) + `14px` cards + smooth `160ms` sliding animations (top tabs, segmented controls, sidebar active indicator) + non-clipping `118px` inline bottom dock + physical mic auto-selection (`KiiP M9` preferred over Voicemod virtual mic) + `RNNoise` lightweight default & `mi_collect` trim. Artifact downloaded to `D:\Github\voise\dist\voise.exe`.
 - **Active Blockers:**
   1. VB-Cable virtual audio driver is NOT installed on this Windows machine yet (`[VERIFIED]` 2026-12-09) — required for Phase 4 system-wide virtual mic routing tests (`CABLE Input` -> `CABLE Output`). Note: `voise.exe` UI, mic meter, and settings can already launch and be inspected even before installing VB-Cable (will show the amber "Virtual cable missing" banner until VB-Cable is installed).
 - **Exact Next Action:**
@@ -73,7 +76,26 @@
 - `crates/voise-ui` — **FROZEN (verified green on CI run `48345164579`, commit `323b573`)**
 - `apps/voise` — **FROZEN MVP v1.0 (verified green on CI run `48345164579`, `dist/voise.exe` 43.66 MB)**
 
-## 6. Compaction & Resume Checklist
+## 6. Mistakes & Fixes Log
+
+| # | Date | Area | Mistake | Root Cause | Fix | Lesson |
+| --- | --- | --- | --- | --- | --- | --- |
+| `M-01` | 2026-12-09 | Build | Workspace dep declared as `deep_filter_rt`, CI failed to resolve it. | crates.io package name uses hyphens (`deep-filter-rt`), only the Rust import uses underscores. | `94229e7` | Verify the exact package name on crates.io, not the import path. |
+| `M-02` | 2026-12-09 | DSP/UI | Stage 2 failed `cargo check`: wrong `DfTract::delay()` usage and 6 errors from pre-0.38 egui panel API. | Workers wrote against assumed APIs instead of the pinned versions. | `1e2f110` | Check docs/source of the exact pinned version before writing calls. |
+| `M-03` | 2026-12-09 | Audio | `wasapi 0.28` calls passed `SampleType`/`Direction` by reference. | Same as `M-02`, signature assumed. | `91c4220` | Same as `M-02`. |
+| `M-04` | 2026-12-09 | Audio | `IAudioCaptureClient`/`IAudioRenderClient` moved across threads (`!Send`). | COM interfaces were created outside the MTA worker thread that uses them. | `6f988dd` | Create COM objects inside the thread that owns them. |
+| `M-05` | 2026-12-09 | Lint | Several CI rounds failed on `clippy -- -D warnings` (rustc 1.100 lints, `dead_code`, `collapsible_if`). | No local `cargo clippy`, so each lint surfaced one CI run at a time. | `04eacdd`, `b4b1c91` | Review code against common clippy lints before pushing. |
+| `M-06` | 2026-12-09 | Tests | 2 `voise-dsp` tests failed: RNNoise GRU / mute ramp convergence windows too short, white-noise test unrealistic. | Test assumptions not grounded in the model's actual warm-up behavior. | `b0a1417`, `6b853c8` | Use realistic signals and convergence windows; guard non-finite output. |
+| `M-07` | 2026-12-09 | App | Stage 3 called non-existent methods `swapped()`/`toggled()`. | Method names guessed instead of read from `voise-core`. | `323b573` | Read frozen contracts before using them. |
+| `M-08` | 2026-12-09 | Process | Felt like "error terus": ~10 red CI runs in a row. | `DEC-015` CI-only workflow; errors cascade (`check` -> `clippy` -> `test`) at ~1 min per round. | Ongoing | Batch-review before push; offer local `cargo check` setup on `D:` if Master wants faster loops. |
+| `M-09` | 2026-12-09 | Process | Workers sat idle on permission prompts for `worker_done` after finishing. | Worker agents required approval to send the done message. | Manual audit + close | Check worker output on disk when a worker looks stuck. |
+| `M-10` | 2026-12-09 | UI | First UI build was broken: dock stretched to the left and status text clipped, sidebar "Soon" labels overlapping icons, stray blue edge line, RAM pill dot order wrong, cramped cards, no rounded corners. Vio had reported it as ready without looking. | Layout written from the mockup without visual verification; claimed done on CI green alone. | `f690fea`, `9bcd6be`, `225cff6` | CI green is not UI done. Screenshot and compare to `voise-ui-mockup-v6.html` before reporting. |
+| `M-11` | 2026-12-09 | App | Auto-detected input picked the Voicemod virtual mic instead of `KiiP M9`; default engine DeepFilterNet3 pushed RAM to ~135 MB. | Device auto-pick did not skip virtual devices; heavy engine as default. | `f690fea` | Prefer physical devices; keep the lightweight engine as default. |
+| `M-12` | 2026-12-09 | UI | Second round: tab/segmented heights mismatched with the active pill, no transition animation, bottom dock clipped, still no rounded inset containers. Vio had claimed "persis v6". | `interact_size` stretched the outer box to 36 px vs a 24 px pill; dock lived in a clipping `Panel::bottom`. | `7304f65` | Same as `M-10`; never claim "persis" without a screenshot. |
+| `M-13` | 2026-12-10 | App | Task Manager showed `voise.exe` with a generic icon and no friendly name. | Only the runtime window/tray icon was set; the exe had no embedded `ICON`/`VERSIONINFO` resource. | `578f00c` | Ship exe resources (icon + `FileDescription`) with any Windows binary from day one. |
+| `M-14` | 2026-12-10 | Lint | CI `48358730949` failed clippy: new icon test used `chunks_exact(4)` (newer clippy wants `as_chunks`). | Same pattern as `M-05`, new test not checked against current clippy lints. | `8a4b92e` | Prefer plain iterator adapters (`skip`/`step_by`) in tests to dodge version-specific lints. |
+
+## 7. Compaction & Resume Checklist
 
 If your context was just compacted or you are starting a fresh session:
 1. Confirm you have read `CHECKPOINT.md` and `AGENTS.md`.
