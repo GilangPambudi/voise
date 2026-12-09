@@ -59,10 +59,10 @@ pub fn clamp_capture_overrun(
     }
     let excess_frames = (avail - max_samples) / ch;
     let drop_samples = excess_frames * ch;
-    if drop_samples > 0 {
-        if let Ok(chunk) = consumer.read_chunk(drop_samples) {
-            chunk.commit_all();
-        }
+    if drop_samples > 0
+        && let Ok(chunk) = consumer.read_chunk(drop_samples)
+    {
+        chunk.commit_all();
     }
     drop_samples
 }

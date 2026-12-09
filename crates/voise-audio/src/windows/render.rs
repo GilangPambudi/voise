@@ -56,7 +56,7 @@ pub fn start_render(
     let wave_fmt = WaveFormat::new(
         32,
         32,
-        &SampleType::Float,
+        SampleType::Float,
         sample_rate as usize,
         channels as usize,
         None,

@@ -63,23 +63,23 @@ pub fn enumerate_devices() -> Result<DeviceInventory, AudioError> {
         DeviceEnumerator::new().map_err(|e| AudioError::ComError(e.to_string()))?;
 
     let default_cap_id = enumerator
-        .get_default_device(&Direction::Capture)
+        .get_default_device(Direction::Capture)
         .ok()
         .and_then(|d| d.get_id().ok());
     let default_ren_id = enumerator
-        .get_default_device(&Direction::Render)
+        .get_default_device(Direction::Render)
         .ok()
         .and_then(|d| d.get_id().ok());
 
     let capture = collect_direction(
         &enumerator,
-        &Direction::Capture,
+        Direction::Capture,
         DeviceKind::Capture,
         default_cap_id.as_deref(),
     )?;
     let render = collect_direction(
         &enumerator,
-        &Direction::Render,
+        Direction::Render,
         DeviceKind::Render,
         default_ren_id.as_deref(),
     )?;
@@ -89,7 +89,7 @@ pub fn enumerate_devices() -> Result<DeviceInventory, AudioError> {
 
 fn collect_direction(
     enumerator: &DeviceEnumerator,
-    direction: &Direction,
+    direction: Direction,
     kind: DeviceKind,
     default_id: Option<&str>,
 ) -> Result<Vec<AudioDeviceInfo>, AudioError> {
