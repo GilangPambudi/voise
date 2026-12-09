@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 voise-core.workspace = true
 nnnoiseless.workspace = true
-deep_filter_rt.workspace = true
+deep-filter-rt.workspace = true
 ndarray.workspace = true
 rubato.workspace = true
 rtrb.workspace = true

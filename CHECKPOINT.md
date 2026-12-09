@@ -51,7 +51,7 @@
 | `rustc` / `cargo` installed on this laptop | `[VERIFIED: FALSE]` | `rustc --version` absent; NOT required per `DEC-015` (GitHub Actions builds instead) (2026-12-09) |
 | Visual Studio C++ Build Tools (MSVC linker `link.exe`) installed locally | `[VERIFIED: FALSE]` | `vswhere.exe` not found; `C:` has 33.85 GB free, `D:` has 112.6 GB free; NOT required per `DEC-015` (2026-12-09) |
 | GitHub repo `https://github.com/GilangPambudi/voise` created (public) & initial CI run `48328964478` succeeded | `[VERIFIED]` | `gh repo create` + `gh run view 48328964478` -> `success` (2026-12-09) |
-| Verified crates.io versions & transitive pins: `deep_filter_rt 0.2.0` (`ndarray ^0.17`), `wasapi 0.28.0` (`windows ^0.62.2`, `windows-core ^0.62.2`), `eframe/egui 0.38.0` (`glow`), `rubato 5.1.0`, `nnnoiseless 0.5.2`, `rtrb 0.4.1`, `tray-icon 0.28.0` (`default-features = false`) | `[VERIFIED]` | crates.io API queries (2026-12-09) — Windows MSVC compile check pending Stage 1 CI run |
+| Verified crates.io versions & transitive pins: `deep-filter-rt` `0.2.0` (Cargo package uses hyphens; Rust import is `deep_filter_rt`, uses `ndarray ^0.17`), `wasapi 0.28.0` (`windows ^0.62.2`, `windows-core ^0.62.2`), `eframe/egui 0.38.0` (`glow`), `rubato 5.1.0`, `nnnoiseless 0.5.2`, `rtrb 0.4.1`, `tray-icon 0.28.0` (`default-features = false`) | `[VERIFIED]` | crates.io API + CI run `48330007566` (2026-12-09) — Windows MSVC compile check pending re-run |
 | VB-Cable installed on this laptop | `[VERIFIED: FALSE]` | `Win32_SoundDevice` query (2026-12-09) — needed before live `voise.exe` testing |
 | Workspace compiling & unit tests passing on GitHub Actions `windows-latest` | `[UNVERIFIED]` | Pending Stage 1 push & CI run |
 
