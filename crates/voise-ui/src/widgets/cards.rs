@@ -9,7 +9,7 @@ pub fn card_frame(tokens: &ThemeTokens) -> Frame {
     Frame::new()
         .fill(tokens.surface)
         .stroke(Stroke::new(1.0, tokens.border))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(16))
 }
 
@@ -17,7 +17,7 @@ pub fn shortcut_card_frame(tokens: &ThemeTokens) -> Frame {
     Frame::new()
         .fill(tokens.surface)
         .stroke(Stroke::new(1.0, tokens.border))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(14, 6))
 }
 
@@ -52,7 +52,7 @@ pub fn ghost_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str) -> bool {
         .painter()
         .layout_no_wrap(label.to_owned(), font_medium(13.0), tokens.fg);
     let width = (galley.size().x + 24.0).max(76.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -63,10 +63,10 @@ pub fn ghost_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str) -> bool {
             tokens.surface
         };
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(8), fill);
+        painter.rect_filled(rect, CornerRadius::same(9), fill);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(8),
+            CornerRadius::same(9),
             Stroke::new(1.0, tokens.border),
             StrokeKind::Inside,
         );
@@ -91,93 +91,138 @@ pub fn segmented_control<T: Copy + PartialEq>(
     let mut changed = false;
     let enabled = ui.is_enabled();
     let alpha = if enabled { 1.0 } else { 0.40 };
+    let count = options.len().max(1);
+    let pad = 3.0_f32;
+    let gap = 3.0_f32;
+    let outer_h = 34.0_f32;
 
-    let outer_fill = if full_width {
-        tokens.surface_2.gamma_multiply(alpha)
+    let mut seg_widths: Vec<f32> = Vec::with_capacity(count);
+    let total_w = if full_width {
+        let avail = ui.available_width().max(140.0);
+        let item_w = ((avail - pad * 2.0 - gap * (count - 1) as f32) / count as f32).max(56.0);
+        seg_widths.resize(count, item_w);
+        avail
     } else {
-        tokens.surface.gamma_multiply(alpha)
+        let mut sum = pad * 2.0 + gap * (count - 1) as f32;
+        for &(_, label) in options {
+            let g = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font_semibold(13.0), tokens.fg);
+            let w = (g.size().x + 26.0).max(88.0);
+            seg_widths.push(w);
+            sum += w;
+        }
+        sum
     };
 
-    let outer = Frame::new()
-        .fill(outer_fill)
-        .stroke(Stroke::new(1.0, tokens.border.gamma_multiply(alpha)))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(3));
+    let (outer_rect, _) = ui.allocate_exact_size(vec2(total_w, outer_h), Sense::hover());
 
-    outer.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let count = options.len().max(1) as f32;
-            let item_w = if full_width {
-                ((ui.available_width() - 3.0 * (count - 1.0)) / count).max(60.0)
+    let mut seg_rects: Vec<Rect> = Vec::with_capacity(count);
+    let mut cursor_x = outer_rect.left() + pad;
+    let inner_top = outer_rect.top() + pad;
+    let inner_bottom = outer_rect.bottom() - pad;
+    let mut selected_idx = 0usize;
+
+    for (idx, (&(value, _), &w)) in options.iter().zip(seg_widths.iter()).enumerate() {
+        let r = Rect::from_min_max(pos2(cursor_x, inner_top), pos2(cursor_x + w, inner_bottom));
+        if *current == value {
+            selected_idx = idx;
+        }
+        seg_rects.push(r);
+        cursor_x += w + gap;
+    }
+
+    let base_id = ui
+        .scope_id()
+        .with("voise_seg")
+        .with(options.first().map(|o| o.1).unwrap_or(""))
+        .with(count);
+
+    let mut hovered_idx: Option<usize> = None;
+    for (idx, (&(value, _), &r)) in options.iter().zip(seg_rects.iter()).enumerate() {
+        let resp = ui.interact(r, base_id.with(idx), Sense::click());
+        if enabled && resp.hovered() {
+            hovered_idx = Some(idx);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if enabled && resp.clicked() && *current != value {
+            *current = value;
+            selected_idx = idx;
+            changed = true;
+        }
+    }
+
+    if ui.is_rect_visible(outer_rect) {
+        let outer_fill = if full_width {
+            tokens.surface_2.gamma_multiply(alpha)
+        } else {
+            tokens.surface.gamma_multiply(alpha)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(outer_rect, CornerRadius::same(9), outer_fill);
+        painter.rect_stroke(
+            outer_rect,
+            CornerRadius::same(9),
+            Stroke::new(1.0, tokens.border.gamma_multiply(alpha)),
+            StrokeKind::Inside,
+        );
+
+        let target_rect = seg_rects[selected_idx];
+        let target_rel_x = target_rect.left() - outer_rect.left();
+        let target_w = target_rect.width();
+        let anim_rel_x =
+            ui.ctx()
+                .animate_value_with_time(base_id.with("slide_x"), target_rel_x, 0.16);
+        let anim_w = ui
+            .ctx()
+            .animate_value_with_time(base_id.with("slide_w"), target_w, 0.16);
+
+        if let Some(h_idx) = hovered_idx
+            && h_idx != selected_idx
+        {
+            painter.rect_filled(
+                seg_rects[h_idx],
+                CornerRadius::same(6),
+                tokens.surface_hover.gamma_multiply(0.45),
+            );
+        }
+
+        let pill_rect = Rect::from_min_max(
+            pos2(outer_rect.left() + anim_rel_x, inner_top),
+            pos2(outer_rect.left() + anim_rel_x + anim_w, inner_bottom),
+        );
+        let pill_fill = if full_width {
+            tokens.surface.gamma_multiply(alpha)
+        } else {
+            tokens.surface_hover.gamma_multiply(alpha)
+        };
+        painter.rect_filled(pill_rect, CornerRadius::same(6), pill_fill);
+        if full_width {
+            painter.rect_stroke(
+                pill_rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, tokens.border.gamma_multiply(alpha)),
+                StrokeKind::Inside,
+            );
+        }
+
+        for (idx, (&(_, label), &r)) in options.iter().zip(seg_rects.iter()).enumerate() {
+            let is_active = idx == selected_idx;
+            let is_hovered = hovered_idx == Some(idx);
+            let text_color = if is_active || is_hovered {
+                tokens.fg.gamma_multiply(alpha)
             } else {
-                0.0
+                tokens.muted.gamma_multiply(alpha)
             };
-
-            for &(value, label) in options {
-                let selected = *current == value;
-                let text_w = if full_width {
-                    item_w
-                } else {
-                    let g = ui.painter().layout_no_wrap(
-                        label.to_owned(),
-                        font_semibold(13.0),
-                        tokens.fg,
-                    );
-                    (g.size().x + 24.0).max(88.0)
-                };
-                let (rect, resp) = ui.allocate_exact_size(vec2(text_w, 24.0), Sense::click());
-
-                if enabled && resp.clicked() && !selected {
-                    *current = value;
-                    changed = true;
-                }
-                if enabled && resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-
-                if ui.is_rect_visible(rect) {
-                    let (bg, border) = if selected {
-                        if full_width {
-                            (
-                                tokens.surface.gamma_multiply(alpha),
-                                Some(tokens.border.gamma_multiply(alpha)),
-                            )
-                        } else {
-                            (tokens.surface_hover.gamma_multiply(alpha), None)
-                        }
-                    } else if enabled && resp.hovered() {
-                        (tokens.surface_hover.gamma_multiply(0.45), None)
-                    } else {
-                        (egui::Color32::TRANSPARENT, None)
-                    };
-                    if bg != egui::Color32::TRANSPARENT {
-                        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
-                    }
-                    if let Some(stroke_col) = border {
-                        ui.painter().rect_stroke(
-                            rect,
-                            CornerRadius::same(5),
-                            Stroke::new(1.0, stroke_col),
-                            StrokeKind::Inside,
-                        );
-                    }
-                    let text_color = if selected || (enabled && resp.hovered()) {
-                        tokens.fg.gamma_multiply(alpha)
-                    } else {
-                        tokens.muted.gamma_multiply(alpha)
-                    };
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        label,
-                        font_semibold(13.0),
-                        text_color,
-                    );
-                }
-            }
-        });
-    });
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                font_semibold(13.0),
+                text_color,
+            );
+        }
+    }
 
     changed
 }
@@ -266,10 +311,10 @@ pub fn keybind_chip(
             )
         };
 
-        painter.rect_filled(rect, CornerRadius::same(6), fill);
+        painter.rect_filled(rect, CornerRadius::same(7), fill);
         painter.rect_stroke(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(7),
             Stroke::new(1.0, stroke_color),
             StrokeKind::Inside,
         );

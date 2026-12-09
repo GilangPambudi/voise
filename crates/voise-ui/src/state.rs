@@ -71,6 +71,7 @@ pub struct UiState {
     pub shortcut_conflict_notice: Option<String>,
     pub meter_peak_hold: f32,
     pub meter_last_frame: Instant,
+    pub content_anim_start: Instant,
     pub tokens: ThemeTokens,
 }
 
@@ -106,8 +107,27 @@ impl UiState {
             shortcut_conflict_notice: None,
             meter_peak_hold: 0.0,
             meter_last_frame: Instant::now(),
+            content_anim_start: Instant::now() - Duration::from_secs(1),
             tokens,
         }
+    }
+
+    pub fn switch_tab(&mut self, tab: AppTab) {
+        if self.active_tab != tab {
+            self.active_tab = tab;
+            self.content_anim_start = Instant::now();
+        }
+    }
+
+    pub fn trigger_content_anim(&mut self) {
+        self.content_anim_start = Instant::now();
+    }
+
+    pub fn content_slide_offset(&self) -> f32 {
+        let elapsed = self.content_anim_start.elapsed().as_secs_f32();
+        let t = (elapsed / 0.16).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - t).powi(3);
+        (1.0 - eased) * 8.0
     }
 
     pub fn send_action(&self, action: UiOutboundAction) {

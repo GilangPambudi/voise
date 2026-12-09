@@ -12,22 +12,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     Panel::top("voise_titlebar")
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(52.0)
+        .exact_size(54.0)
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
                 .inner_margin(Margin::symmetric(16, 0)),
         )
         .show(ui, |ui| {
-            let panel_rect = ui.max_rect();
-            ui.painter().line_segment(
-                [
-                    pos2(panel_rect.left() - 16.0, panel_rect.bottom()),
-                    pos2(panel_rect.right() + 16.0, panel_rect.bottom()),
-                ],
-                Stroke::new(1.0, tokens.border),
-            );
-
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let (logo_rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
@@ -66,10 +57,10 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         tokens.surface_2
                     };
                     ui.painter()
-                        .rect_filled(theme_rect, CornerRadius::same(8), btn_bg);
+                        .rect_filled(theme_rect, CornerRadius::same(9), btn_bg);
                     ui.painter().rect_stroke(
                         theme_rect,
-                        CornerRadius::same(8),
+                        CornerRadius::same(9),
                         Stroke::new(1.0, tokens.border),
                         StrokeKind::Inside,
                     );
@@ -118,10 +109,10 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     let (pill_rect, _) =
                         ui.allocate_exact_size(vec2(pill_w, 32.0), Sense::hover());
                     ui.painter()
-                        .rect_filled(pill_rect, CornerRadius::same(8), tokens.surface_2);
+                        .rect_filled(pill_rect, CornerRadius::same(9), tokens.surface_2);
                     ui.painter().rect_stroke(
                         pill_rect,
-                        CornerRadius::same(8),
+                        CornerRadius::same(9),
                         Stroke::new(1.0, tokens.border),
                         StrokeKind::Inside,
                     );

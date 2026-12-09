@@ -37,7 +37,7 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
         Frame::new()
             .fill(fill)
             .stroke(Stroke::new(1.0, stroke))
-            .corner_radius(CornerRadius::same(10))
+            .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width((full_w - 28.0).max(200.0));
