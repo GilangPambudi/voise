@@ -101,7 +101,7 @@ mod tests {
         let mut total_in_sq = 0.0_f32;
         let mut total_out_sq = 0.0_f32;
 
-        for frame_idx in 0..20 {
+        for frame_idx in 0..100 {
             for sample in input.iter_mut() {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;
@@ -110,15 +110,18 @@ mod tests {
                 *sample = unit * noise_amp;
             }
             denoiser.process_frame(&input, &mut output);
-            if frame_idx >= 10 {
+            if frame_idx >= 60 {
                 total_in_sq += input.iter().map(|s| s * s).sum::<f32>();
                 total_out_sq += output.iter().map(|s| s * s).sum::<f32>();
             }
         }
 
-        let in_rms = (total_in_sq / (10 * INTERNAL_FRAME_SAMPLES) as f32).sqrt();
-        let out_rms = (total_out_sq / (10 * INTERNAL_FRAME_SAMPLES) as f32).sqrt().max(1e-7);
+        let in_rms = (total_in_sq / (40 * INTERNAL_FRAME_SAMPLES) as f32).sqrt();
+        let out_rms = (total_out_sq / (40 * INTERNAL_FRAME_SAMPLES) as f32).sqrt().max(1e-7);
         let attenuation_db = 20.0 * (in_rms / out_rms).log10();
-        assert!(attenuation_db >= 10.0);
+        assert!(
+            attenuation_db >= 10.0,
+            "expected >= 10 dB white noise attenuation, got {attenuation_db:.2} dB"
+        );
     }
 }

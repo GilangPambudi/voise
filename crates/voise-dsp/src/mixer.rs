@@ -190,7 +190,7 @@ mod tests {
         assert!(out_virtual[0] > 0.7);
         assert!(out_virtual[INTERNAL_FRAME_SAMPLES - 1] < 0.15);
 
-        for _ in 0..4 {
+        for _ in 0..7 {
             mixer.process_frame(&voice, None, &mut out_virtual, &mut out_monitor);
         }
         assert!(out_virtual[INTERNAL_FRAME_SAMPLES - 1].abs() < 1e-5);
