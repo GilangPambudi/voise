@@ -25,9 +25,21 @@ pub struct DeviceInventory {
 
 impl DeviceInventory {
     pub fn detect_virtual_sink(&self) -> Option<&AudioDeviceInfo> {
-        self.render
+        let mut candidates = self
+            .render
             .iter()
-            .find(|dev| Self::is_virtual_cable_render_name(&dev.name))
+            .filter(|dev| Self::is_virtual_cable_render_name(&dev.name));
+        let first = candidates.next()?;
+        if !Self::is_multichannel_cable_name(&first.name) {
+            return Some(first);
+        }
+        candidates
+            .find(|dev| !Self::is_multichannel_cable_name(&dev.name))
+            .or(Some(first))
+    }
+
+    fn is_multichannel_cable_name(name: &str) -> bool {
+        name.to_ascii_lowercase().contains("16 ch")
     }
 
     pub fn is_virtual_cable_render_name(name: &str) -> bool {
@@ -175,6 +187,49 @@ mod tests {
         assert_eq!(
             inv.default_monitor_render().map(|d| d.id.as_str()),
             Some("ren-hp")
+        );
+    }
+
+    #[test]
+    fn detects_driver_pack_cable_and_prefers_two_channel_endpoint() {
+        let render = |id: &str, name: &str, channels: u16| AudioDeviceInfo {
+            id: id.into(),
+            name: name.into(),
+            kind: DeviceKind::Render,
+            sample_rate: 48_000,
+            channels,
+            is_default: false,
+        };
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render("hp", "Headphones (Realtek(R) Audio)", 2),
+                render("c16", "CABLE In 16 Ch (VB-Audio Virtual Cable)", 16),
+                render("c2", "Speakers (VB-Audio Virtual Cable)", 2),
+            ],
+        };
+        assert_eq!(inv.detect_virtual_sink().map(|d| d.id.as_str()), Some("c2"));
+        assert_eq!(
+            inv.default_monitor_render().map(|d| d.id.as_str()),
+            Some("hp")
+        );
+
+        let only16 = DeviceInventory {
+            capture: vec![],
+            render: vec![render("c16", "CABLE In 16 Ch (VB-Audio Virtual Cable)", 16)],
+        };
+        assert_eq!(
+            only16.detect_virtual_sink().map(|d| d.id.as_str()),
+            Some("c16")
+        );
+
+        let legacy = DeviceInventory {
+            capture: vec![],
+            render: vec![render("old", "CABLE Input (VB-Audio Virtual Cable)", 2)],
+        };
+        assert_eq!(
+            legacy.detect_virtual_sink().map(|d| d.id.as_str()),
+            Some("old")
         );
     }
 

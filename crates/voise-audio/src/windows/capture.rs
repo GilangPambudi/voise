@@ -179,7 +179,7 @@ pub fn start_capture(
                     if total_samples > 0 {
                         let silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
                             || data_ptr.is_null();
-                        let writable = producer.slots().min(total_samples);
+                        let writable = producer.slots().min(total_samples) / ch * ch;
                         if writable > 0
                             && let Ok(mut chunk) = producer.write_chunk(writable)
                         {

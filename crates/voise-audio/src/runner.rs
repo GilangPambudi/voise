@@ -251,6 +251,7 @@ mod windows_runner {
                 let mut virtual_render: Option<ActiveRender> = None;
                 let mut monitor_render: Option<ActiveRender> = None;
                 let mut route_status = RouteStatus::Reconnecting;
+                let mut status_delivered = true;
                 let mut needs_rebuild = true;
                 let mut last_reconnect_attempt = Instant::now() - Duration::from_secs(5);
 
@@ -353,11 +354,24 @@ mod windows_runner {
                         needs_rebuild = true;
                     }
 
-                    if (needs_rebuild || capture.is_none() || virtual_render.is_none())
+                    if (needs_rebuild
+                        || capture.is_none()
+                        || virtual_render.is_none()
+                        || (hear_myself && monitor_render.is_none()))
                         && last_reconnect_attempt.elapsed() >= Duration::from_millis(900)
                     {
                         last_reconnect_attempt = Instant::now();
                         needs_rebuild = false;
+
+                        if (capture.is_none() || virtual_render.is_none())
+                            && let Ok(fresh) = enumerate_devices()
+                            && fresh != inventory
+                        {
+                            inventory = fresh;
+                            update_virtual_capture_watch(&inventory, &session_id_handle);
+                            let _ = event_tx
+                                .try_send(EngineEvent::DevicesUpdated(inventory.clone()));
+                        }
 
                         let resolved_cap = config
                             .input_device_id
@@ -495,9 +509,17 @@ mod windows_runner {
                         };
 
                         if new_status != route_status {
-                            route_status = new_status.clone();
-                            let _ = event_tx.try_send(EngineEvent::RouteStatusChanged(new_status));
+                            route_status = new_status;
+                            status_delivered = false;
                         }
+                    }
+
+                    if !status_delivered
+                        && event_tx
+                            .try_send(EngineEvent::RouteStatusChanged(route_status.clone()))
+                            .is_ok()
+                    {
+                        status_delivered = true;
                     }
 
                     let mut processed_any = false;
@@ -508,8 +530,8 @@ mod windows_runner {
                             MAX_CAPTURE_FRAMES,
                         );
                         let avail_samples = (cap.consumer.slots() / cap.channels) * cap.channels;
-                        if avail_samples > 0 {
-                            let to_read = avail_samples.min(cap_interleaved.len());
+                        let to_read = avail_samples.min(cap_interleaved.len() / cap.channels * cap.channels);
+                        if to_read > 0 {
                             if let Ok(chunk) = cap.consumer.read_chunk(to_read) {
                                 let (first, second) = chunk.as_slices();
                                 let n1 = first.len();
