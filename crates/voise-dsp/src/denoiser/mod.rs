@@ -14,6 +14,22 @@ pub trait Denoiser: Send {
     );
     fn reset(&mut self);
     fn algorithmic_delay_samples(&self) -> usize;
+    fn speech_probability(&self) -> f32;
+}
+
+const LSNR_FLOOR_DB: f32 = -5.0;
+const LSNR_SPAN_DB: f32 = 20.0;
+
+pub fn lsnr_to_probability(lsnr_db: f32) -> f32 {
+    if lsnr_db.is_finite() {
+        ((lsnr_db - LSNR_FLOOR_DB) / LSNR_SPAN_DB).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_probability(p: f32) -> f32 {
+    if p.is_finite() { p.clamp(0.0, 1.0) } else { 0.0 }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +49,7 @@ pub struct DualDenoiser {
     deep_filter: Option<DeepFilterDenoiser>,
     fade_out_buf: [f32; INTERNAL_FRAME_SAMPLES],
     fade_in_buf: [f32; INTERNAL_FRAME_SAMPLES],
+    last_speech_probability: f32,
 }
 
 impl DualDenoiser {
@@ -48,6 +65,7 @@ impl DualDenoiser {
             deep_filter: None,
             fade_out_buf: [0.0; INTERNAL_FRAME_SAMPLES],
             fade_in_buf: [0.0; INTERNAL_FRAME_SAMPLES],
+            last_speech_probability: 0.0,
         }
     }
 
@@ -132,6 +150,7 @@ impl DualDenoiser {
         }
         self.prev_mode = self.active_mode;
         self.crossfade_pos = INTERNAL_FRAME_SAMPLES;
+        self.last_speech_probability = 0.0;
     }
 
     fn run_mode(
@@ -140,18 +159,34 @@ impl DualDenoiser {
         deep_filter: &mut Option<DeepFilterDenoiser>,
         input: &[f32; INTERNAL_FRAME_SAMPLES],
         output: &mut [f32; INTERNAL_FRAME_SAMPLES],
-    ) {
+    ) -> f32 {
         match mode {
-            ActiveMode::Off => output.copy_from_slice(input),
-            ActiveMode::Rnnoise => rnnoise.process_frame(input, output),
+            ActiveMode::Off => {
+                output.copy_from_slice(input);
+                0.0
+            }
+            ActiveMode::Rnnoise => {
+                rnnoise.process_frame(input, output);
+                rnnoise.speech_probability()
+            }
             ActiveMode::DeepFilter => {
                 if let Some(df) = deep_filter.as_mut() {
                     df.process_frame(input, output);
+                    df.speech_probability()
                 } else {
                     rnnoise.process_frame(input, output);
+                    rnnoise.speech_probability()
                 }
             }
         }
+    }
+
+    pub fn last_speech_probability(&self) -> f32 {
+        self.last_speech_probability
+    }
+
+    pub fn speech_probability_available(&self) -> bool {
+        self.active_mode != ActiveMode::Off
     }
 
     pub fn process_frame(
@@ -160,13 +195,14 @@ impl DualDenoiser {
         output: &mut [f32; INTERNAL_FRAME_SAMPLES],
     ) {
         if self.crossfade_pos >= INTERNAL_FRAME_SAMPLES {
-            Self::run_mode(
+            let prob = Self::run_mode(
                 self.active_mode,
                 &mut self.rnnoise,
                 &mut self.deep_filter,
                 input,
                 output,
             );
+            self.last_speech_probability = sanitize_probability(prob);
             return;
         }
 
@@ -177,13 +213,14 @@ impl DualDenoiser {
             input,
             &mut self.fade_out_buf,
         );
-        Self::run_mode(
+        let prob = Self::run_mode(
             self.active_mode,
             &mut self.rnnoise,
             &mut self.deep_filter,
             input,
             &mut self.fade_in_buf,
         );
+        self.last_speech_probability = sanitize_probability(prob);
 
         let total = INTERNAL_FRAME_SAMPLES as f32;
         for (i, dst) in output.iter_mut().enumerate() {
@@ -197,6 +234,41 @@ impl DualDenoiser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsnr_mapping_is_monotonic_clamped_and_nan_safe() {
+        let mut prev = -1.0_f32;
+        let mut db = -40.0_f32;
+        while db <= 40.0 {
+            let p = lsnr_to_probability(db);
+            assert!((0.0..=1.0).contains(&p));
+            assert!(p >= prev);
+            prev = p;
+            db += 0.5;
+        }
+        assert_eq!(lsnr_to_probability(-40.0), 0.0);
+        assert_eq!(lsnr_to_probability(40.0), 1.0);
+        assert!((lsnr_to_probability(5.0) - 0.5).abs() < 1e-6);
+        assert_eq!(lsnr_to_probability(f32::NAN), 0.0);
+        assert_eq!(lsnr_to_probability(f32::INFINITY), 0.0);
+        assert_eq!(sanitize_probability(f32::NAN), 0.0);
+        assert_eq!(sanitize_probability(7.0), 1.0);
+    }
+
+    #[test]
+    fn rnnoise_probability_is_unit_range_and_off_mode_reports_unavailable() {
+        let mut dual = DualDenoiser::new(true, DenoiserEngine::Rnnoise);
+        assert!(dual.speech_probability_available());
+        let input = [0.1_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        for _ in 0..10 {
+            dual.process_frame(&input, &mut out);
+            let p = dual.last_speech_probability();
+            assert!((0.0..=1.0).contains(&p));
+        }
+        dual.set_enabled(false);
+        assert!(!dual.speech_probability_available());
+    }
 
     #[test]
     fn crossfade_transitions_smoothly_without_discontinuity() {

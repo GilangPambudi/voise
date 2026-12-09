@@ -268,7 +268,12 @@ impl VoicePipeline {
             self.noise_gate.process_frame(&mut self.denoised_buf);
             self.eq.process_frame(&mut self.denoised_buf);
             if clean_mic {
-                self.dynamics.process_frame(&mut self.denoised_buf);
+                let probability = self
+                    .denoiser
+                    .speech_probability_available()
+                    .then(|| self.denoiser.last_speech_probability());
+                self.dynamics
+                    .process_frame_with_probability(&mut self.denoised_buf, probability);
             }
 
             if self.denoised_buf.iter().any(|s| !s.is_finite()) {

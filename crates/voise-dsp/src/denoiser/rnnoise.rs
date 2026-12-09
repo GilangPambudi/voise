@@ -8,6 +8,7 @@ pub struct RnnoiseDenoiser {
     state: Box<DenoiseState<'static>>,
     in_scaled: [f32; INTERNAL_FRAME_SAMPLES],
     out_scaled: [f32; INTERNAL_FRAME_SAMPLES],
+    speech_probability: f32,
 }
 
 impl Default for RnnoiseDenoiser {
@@ -22,6 +23,7 @@ impl RnnoiseDenoiser {
             state: DenoiseState::new(),
             in_scaled: [0.0; INTERNAL_FRAME_SAMPLES],
             out_scaled: [0.0; INTERNAL_FRAME_SAMPLES],
+            speech_probability: 0.0,
         }
     }
 }
@@ -35,9 +37,14 @@ impl Denoiser for RnnoiseDenoiser {
         for (dst, src) in self.in_scaled.iter_mut().zip(input.iter()) {
             *dst = src.clamp(-1.0, 1.0) * RNNOISE_SCALE;
         }
-        let _ = self
+        let vad = self
             .state
             .process_frame(&mut self.out_scaled, &self.in_scaled);
+        self.speech_probability = if vad.is_finite() {
+            vad.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         for (dst, src) in output.iter_mut().zip(self.out_scaled.iter()) {
             *dst = if src.is_finite() {
                 (*src / RNNOISE_SCALE).clamp(-1.0, 1.0)
@@ -47,7 +54,12 @@ impl Denoiser for RnnoiseDenoiser {
         }
     }
 
+    fn speech_probability(&self) -> f32 {
+        self.speech_probability
+    }
+
     fn reset(&mut self) {
+        self.speech_probability = 0.0;
         self.in_scaled.fill(0.0);
         for _ in 0..2 {
             let _ = self

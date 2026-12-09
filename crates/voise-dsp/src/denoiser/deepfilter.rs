@@ -1,4 +1,4 @@
-use crate::denoiser::Denoiser;
+use crate::denoiser::{lsnr_to_probability, Denoiser};
 use crate::error::DspError;
 use deep_filter_rt::tract::{DfParams, DfTract, RuntimeParams};
 use ndarray::Array2;
@@ -18,12 +18,14 @@ pub struct DeepFilterDenoiser {
     noisy: Array2<f32>,
     enhanced: Array2<f32>,
     delay_samples: usize,
+    speech_probability: f32,
 }
 
 impl DeepFilterDenoiser {
     pub fn new(df: Box<DfTract>) -> Self {
         let delay_samples = df.delay();
         Self {
+            speech_probability: 0.0,
             df,
             noisy: Array2::<f32>::zeros((1, INTERNAL_FRAME_SAMPLES)),
             enhanced: Array2::<f32>::zeros((1, INTERNAL_FRAME_SAMPLES)),
@@ -45,11 +47,9 @@ impl Denoiser for DeepFilterDenoiser {
         for (i, &sample) in input.iter().enumerate() {
             self.noisy[[0, i]] = sample.clamp(-1.0, 1.0);
         }
-        if self
-            .df
-            .process(self.noisy.view(), self.enhanced.view_mut())
-            .is_ok()
-        {
+        let result = self.df.process(self.noisy.view(), self.enhanced.view_mut());
+        if let Ok(lsnr) = result {
+            self.speech_probability = lsnr_to_probability(lsnr);
             for (i, dst) in output.iter_mut().enumerate() {
                 let sample = self.enhanced[[0, i]];
                 *dst = if sample.is_finite() {
@@ -59,11 +59,17 @@ impl Denoiser for DeepFilterDenoiser {
                 };
             }
         } else {
+            self.speech_probability = 1.0;
             output.copy_from_slice(input);
         }
     }
 
+    fn speech_probability(&self) -> f32 {
+        self.speech_probability
+    }
+
     fn reset(&mut self) {
+        self.speech_probability = 0.0;
         self.noisy.fill(0.0);
         for _ in 0..4 {
             let _ = self.df.process(self.noisy.view(), self.enhanced.view_mut());

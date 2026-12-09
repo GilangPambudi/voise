@@ -20,6 +20,20 @@ const GAIN_ATTACK_MS: f32 = 10.0;
 const GAIN_RISE_MS: f32 = 350.0;
 const PAUSE_DECAY_MS: f32 = 600.0;
 
+const SPEECH_PROB_THRESHOLD: f32 = 0.6;
+const SPEECH_HOLD_MS: f32 = 150.0;
+const VAD_DECAY_MS: f32 = 400.0;
+const FAST_RELEASE_MS: f32 = 5.0;
+const TRANSIENT_POWER_RATIO: f32 = 16.0;
+const TRANSIENT_BLOCK_MS: f32 = 10.0;
+
+const EXPANDER_FLOOR_DB: f32 = -18.0;
+const EXPANDER_ATTACK_MS: f32 = 2.0;
+const EXPANDER_HOLD_MS: f32 = 120.0;
+const EXPANDER_RELEASE_MS: f32 = 150.0;
+const EXPANDER_OPEN_PROB: f32 = 0.4;
+const EXPANDER_START_PROB: f32 = 0.1;
+
 const COMP_THRESHOLD_DB: f32 = -17.0;
 const COMP_RATIO: f32 = 2.5;
 const COMP_KNEE_DB: f32 = 6.0;
@@ -33,6 +47,89 @@ fn db_to_linear(db: f32) -> f32 {
 
 fn time_coeff(ms: f32) -> f32 {
     1.0 - (-1.0 / (ms * 0.001 * SAMPLE_RATE)).exp()
+}
+
+fn ms_to_samples(ms: f32) -> u32 {
+    (ms * 0.001 * SAMPLE_RATE) as u32
+}
+
+fn valid_probability(p: Option<f32>) -> Option<f32> {
+    p.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DownwardExpander {
+    gain: f32,
+    floor: f32,
+    target: f32,
+    hold_remaining: u32,
+    hold_total: u32,
+    attack_coeff: f32,
+    release_coeff: f32,
+}
+
+impl Default for DownwardExpander {
+    fn default() -> Self {
+        let floor = db_to_linear(EXPANDER_FLOOR_DB);
+        Self {
+            gain: floor,
+            floor,
+            target: 1.0,
+            hold_remaining: 0,
+            hold_total: ms_to_samples(EXPANDER_HOLD_MS),
+            attack_coeff: time_coeff(EXPANDER_ATTACK_MS),
+            release_coeff: time_coeff(EXPANDER_RELEASE_MS),
+        }
+    }
+}
+
+impl DownwardExpander {
+    pub fn reset(&mut self) {
+        self.gain = self.floor;
+        self.target = 1.0;
+        self.hold_remaining = 0;
+    }
+
+    pub fn current_gain(&self) -> f32 {
+        self.gain
+    }
+
+    pub fn set_speech_probability(&mut self, probability: Option<f32>) {
+        let Some(p) = valid_probability(probability) else {
+            self.target = 1.0;
+            self.hold_remaining = 0;
+            return;
+        };
+        if p >= EXPANDER_OPEN_PROB {
+            self.hold_remaining = self.hold_total;
+            self.target = 1.0;
+        } else if self.hold_remaining > 0 {
+            self.hold_remaining = self
+                .hold_remaining
+                .saturating_sub(INTERNAL_FRAME_SAMPLES as u32);
+            self.target = 1.0;
+        } else {
+            let t = ((p - EXPANDER_START_PROB) / (EXPANDER_OPEN_PROB - EXPANDER_START_PROB))
+                .clamp(0.0, 1.0);
+            let open = t * t * (3.0 - 2.0 * t);
+            self.target = self.floor + (1.0 - self.floor) * open;
+        }
+    }
+
+    #[inline]
+    pub fn process_sample(&mut self, x: f32) -> f32 {
+        let x = if x.is_finite() { x } else { 0.0 };
+        let coeff = if self.target > self.gain {
+            self.attack_coeff
+        } else {
+            self.release_coeff
+        };
+        self.gain += coeff * (self.target - self.gain);
+        if !self.gain.is_finite() {
+            self.gain = self.floor;
+        }
+        x * self.gain
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -115,6 +212,15 @@ pub struct LevelGain {
     attack_coeff: f32,
     rise_coeff: f32,
     pause_coeff: f32,
+    vad_active: bool,
+    frame_low: bool,
+    speech_hold: u32,
+    speech_hold_total: u32,
+    vad_decay_coeff: f32,
+    fast_env: f32,
+    fast_release: f32,
+    transient_block: u32,
+    transient_block_total: u32,
 }
 
 impl Default for LevelGain {
@@ -132,6 +238,15 @@ impl Default for LevelGain {
             attack_coeff: time_coeff(GAIN_ATTACK_MS),
             rise_coeff: time_coeff(GAIN_RISE_MS),
             pause_coeff: time_coeff(PAUSE_DECAY_MS),
+            vad_active: false,
+            frame_low: false,
+            speech_hold: 0,
+            speech_hold_total: ms_to_samples(SPEECH_HOLD_MS),
+            vad_decay_coeff: time_coeff(VAD_DECAY_MS),
+            fast_env: 0.0,
+            fast_release: (-1.0 / (FAST_RELEASE_MS * 0.001 * SAMPLE_RATE)).exp(),
+            transient_block: 0,
+            transient_block_total: ms_to_samples(TRANSIENT_BLOCK_MS),
         }
     }
 }
@@ -140,6 +255,30 @@ impl LevelGain {
     pub fn reset(&mut self) {
         self.mean_square = 0.0;
         self.gain = 1.0;
+        self.speech_hold = 0;
+        self.fast_env = 0.0;
+        self.transient_block = 0;
+    }
+
+    pub fn set_speech_probability(&mut self, probability: Option<f32>) {
+        match valid_probability(probability) {
+            Some(p) => {
+                self.vad_active = true;
+                self.frame_low = p <= SPEECH_PROB_THRESHOLD;
+                if p > SPEECH_PROB_THRESHOLD {
+                    self.speech_hold = self.speech_hold_total;
+                } else {
+                    self.speech_hold = self
+                        .speech_hold
+                        .saturating_sub(INTERNAL_FRAME_SAMPLES as u32);
+                }
+            }
+            None => {
+                self.vad_active = false;
+                self.frame_low = false;
+                self.speech_hold = 0;
+            }
+        }
     }
 
     pub fn current_gain(&self) -> f32 {
@@ -154,7 +293,45 @@ impl LevelGain {
             self.mean_square = 0.0;
         }
 
-        if self.mean_square >= self.speech_ms {
+        if self.vad_active {
+            let ax = x.abs();
+            self.fast_env = if ax > self.fast_env {
+                ax
+            } else {
+                self.fast_env * self.fast_release
+            };
+            let fast_power = self.fast_env * self.fast_env;
+            if self.frame_low
+                && fast_power > self.speech_ms
+                && fast_power > TRANSIENT_POWER_RATIO * self.mean_square
+            {
+                self.transient_block = self.transient_block_total;
+            } else if self.transient_block > 0 {
+                self.transient_block -= 1;
+            }
+
+            let rising_allowed = self.speech_hold > 0
+                && self.transient_block == 0
+                && self.mean_square >= self.speech_ms;
+            if rising_allowed {
+                let desired = (self.target_ms / self.mean_square)
+                    .sqrt()
+                    .clamp(1.0, self.max_gain);
+                let coeff = if desired < self.gain {
+                    self.attack_coeff
+                } else {
+                    self.rise_coeff
+                };
+                self.gain += coeff * (desired - self.gain);
+            } else if self.gain > 1.0 {
+                let coeff = if self.transient_block > 0 {
+                    self.attack_coeff
+                } else {
+                    self.vad_decay_coeff
+                };
+                self.gain += coeff * (1.0 - self.gain);
+            }
+        } else if self.mean_square >= self.speech_ms {
             let desired = (self.target_ms / self.mean_square)
                 .sqrt()
                 .clamp(1.0, self.max_gain);
@@ -227,6 +404,7 @@ impl SoftKneeCompressor {
 #[derive(Debug, Clone, Copy)]
 pub struct VoiceDynamics {
     air: Biquad,
+    expander: DownwardExpander,
     level_gain: LevelGain,
     compressor: SoftKneeCompressor,
 }
@@ -237,6 +415,7 @@ impl Default for VoiceDynamics {
         air.set_high_shelf(AIR_SHELF_HZ, AIR_SHELF_SLOPE, AIR_SHELF_GAIN_DB);
         Self {
             air,
+            expander: DownwardExpander::default(),
             level_gain: LevelGain::default(),
             compressor: SoftKneeCompressor::default(),
         }
@@ -246,6 +425,7 @@ impl Default for VoiceDynamics {
 impl VoiceDynamics {
     pub fn reset(&mut self) {
         self.air.reset();
+        self.expander.reset();
         self.level_gain.reset();
         self.compressor.reset();
     }
@@ -254,11 +434,22 @@ impl VoiceDynamics {
     pub fn process_sample(&mut self, x: f32) -> f32 {
         let x = if x.is_finite() { x } else { 0.0 };
         let shaped = self.air.process_sample(x);
-        let leveled = self.level_gain.process_sample(shaped);
+        let expanded = self.expander.process_sample(shaped);
+        let leveled = self.level_gain.process_sample(expanded);
         self.compressor.process_sample(leveled)
     }
 
     pub fn process_frame(&mut self, samples: &mut [f32; INTERNAL_FRAME_SAMPLES]) {
+        self.process_frame_with_probability(samples, None);
+    }
+
+    pub fn process_frame_with_probability(
+        &mut self,
+        samples: &mut [f32; INTERNAL_FRAME_SAMPLES],
+        speech_probability: Option<f32>,
+    ) {
+        self.expander.set_speech_probability(speech_probability);
+        self.level_gain.set_speech_probability(speech_probability);
         for sample in samples.iter_mut() {
             *sample = self.process_sample(*sample);
         }
@@ -438,6 +629,169 @@ mod tests {
             }
             assert!(worst <= ceiling + 1e-6, "hz {hz} worst {worst}");
         }
+    }
+
+    fn run_dynamics(input: &[f32], probability: Option<f32>) -> Vec<f32> {
+        let mut dynamics = VoiceDynamics::default();
+        let mut output = Vec::with_capacity(input.len());
+        let mut frame = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        for chunk in input.chunks(INTERNAL_FRAME_SAMPLES) {
+            frame.fill(0.0);
+            frame[..chunk.len()].copy_from_slice(chunk);
+            dynamics.process_frame_with_probability(&mut frame, probability);
+            output.extend_from_slice(&frame[..chunk.len()]);
+        }
+        output
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+    }
+
+    #[test]
+    fn loud_click_in_silence_is_attenuated_and_never_amplified() {
+        let amp = db_to_linear(-20.0);
+        let burst = 5 * SECOND / 1000;
+        let mut input = vec![0.0_f32; 2 * SECOND];
+        for i in 0..burst {
+            input[SECOND + i] = amp * (2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE).sin();
+        }
+        let output = run_dynamics(&input, Some(0.0));
+        let in_peak = peak(&input);
+        let out_peak = peak(&output);
+        assert!(out_peak <= in_peak, "in {in_peak} out {out_peak}");
+        let attenuation = 20.0 * (in_peak / out_peak.max(1e-9)).log10();
+        assert!(attenuation >= 12.0, "attenuation {attenuation}");
+    }
+
+    #[test]
+    fn click_during_speech_hold_does_not_raise_level_gain() {
+        let mut gain = LevelGain::default();
+        let speech = sine(-40.0, 300.0, 2 * SECOND);
+        for chunk in speech.chunks(INTERNAL_FRAME_SAMPLES) {
+            gain.set_speech_probability(Some(1.0));
+            for &x in chunk {
+                gain.process_sample(x);
+            }
+        }
+        let before = gain.current_gain();
+        assert!(before > db_to_linear(10.0));
+        let amp = db_to_linear(-20.0);
+        gain.set_speech_probability(Some(0.0));
+        for i in 0..(5 * SECOND / 1000) {
+            let y = gain.process_sample(amp * (2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE).sin());
+            assert!(y.abs() <= amp * before * 1.001);
+        }
+        assert!(gain.current_gain() < before);
+    }
+
+    #[test]
+    fn low_probability_never_lifts_gain_and_decays_it_to_unity() {
+        let mut gain = LevelGain::default();
+        let quiet = sine(-30.0, 300.0, 3 * SECOND);
+        for chunk in quiet.chunks(INTERNAL_FRAME_SAMPLES) {
+            gain.set_speech_probability(Some(0.0));
+            for &x in chunk {
+                gain.process_sample(x);
+            }
+            assert!(gain.current_gain() <= 1.0 + 1e-6);
+        }
+        let mut gain = LevelGain::default();
+        for chunk in sine(-30.0, 300.0, 3 * SECOND).chunks(INTERNAL_FRAME_SAMPLES) {
+            gain.set_speech_probability(Some(1.0));
+            for &x in chunk {
+                gain.process_sample(x);
+            }
+        }
+        assert!(gain.current_gain() > db_to_linear(11.0));
+        for chunk in noise(-55.0, 4 * SECOND).chunks(INTERNAL_FRAME_SAMPLES) {
+            gain.set_speech_probability(Some(0.0));
+            for &x in chunk {
+                gain.process_sample(x);
+            }
+        }
+        assert!(gain.current_gain() < db_to_linear(0.5));
+    }
+
+    #[test]
+    fn sustained_speech_level_matches_legacy_behaviour_within_one_db() {
+        let input = sine(-22.0, 300.0, 4 * SECOND);
+        let with_probability = run_dynamics(&input, Some(1.0));
+        let legacy = run_dynamics(&input, None);
+        let diff = rms_db(tail(&with_probability)) - rms_db(tail(&legacy));
+        assert!(diff.abs() < 1.0, "diff {diff}");
+
+        let quiet = sine(-32.0, 300.0, 4 * SECOND);
+        let with_probability = run_dynamics(&quiet, Some(0.9));
+        let legacy = run_dynamics(&quiet, None);
+        let diff = rms_db(tail(&with_probability)) - rms_db(tail(&legacy));
+        assert!(diff.abs() < 1.0, "diff {diff}");
+    }
+
+    #[test]
+    fn expander_opens_within_three_ms_of_a_speech_onset() {
+        let mut expander = DownwardExpander::default();
+        for _ in 0..(SECOND / INTERNAL_FRAME_SAMPLES) {
+            expander.set_speech_probability(Some(0.0));
+            for _ in 0..INTERNAL_FRAME_SAMPLES {
+                expander.process_sample(1.0);
+            }
+        }
+        assert!((expander.current_gain() - db_to_linear(EXPANDER_FLOOR_DB)).abs() < 1e-3);
+        expander.set_speech_probability(Some(1.0));
+        let onset = 3 * SECOND / 1000;
+        let mut last = 0.0;
+        for _ in 0..onset {
+            last = expander.process_sample(1.0);
+        }
+        assert!(last >= 0.7, "gain after 3 ms {last}");
+    }
+
+    #[test]
+    fn expander_holds_open_after_speech_then_closes_without_chatter() {
+        let mut expander = DownwardExpander::default();
+        expander.set_speech_probability(Some(1.0));
+        for _ in 0..INTERNAL_FRAME_SAMPLES {
+            expander.process_sample(1.0);
+        }
+        let hold_frames = (EXPANDER_HOLD_MS / 10.0) as usize - 1;
+        for _ in 0..hold_frames {
+            expander.set_speech_probability(Some(0.0));
+            for _ in 0..INTERNAL_FRAME_SAMPLES {
+                expander.process_sample(1.0);
+            }
+            assert!(expander.current_gain() > 0.95);
+        }
+        let mut prev = expander.current_gain();
+        for _ in 0..(SECOND / INTERNAL_FRAME_SAMPLES) {
+            expander.set_speech_probability(Some(0.0));
+            for _ in 0..INTERNAL_FRAME_SAMPLES {
+                expander.process_sample(1.0);
+                let now = expander.current_gain();
+                assert!(now <= prev + 1e-6);
+                prev = now;
+            }
+        }
+        assert!((prev - db_to_linear(EXPANDER_FLOOR_DB)).abs() < 5e-3);
+    }
+
+    #[test]
+    fn invalid_probability_falls_back_to_legacy_and_stays_finite() {
+        let input = sine(-22.0, 300.0, 3 * SECOND);
+        let legacy = run_dynamics(&input, None);
+        let nan = run_dynamics(&input, Some(f32::NAN));
+        assert!(nan.iter().all(|s| s.is_finite()));
+        assert_eq!(legacy, nan);
+
+        let mut dynamics = VoiceDynamics::default();
+        let mut frame = [0.1_f32; INTERNAL_FRAME_SAMPLES];
+        frame[3] = f32::NAN;
+        frame[4] = f32::INFINITY;
+        dynamics.process_frame_with_probability(&mut frame, Some(0.2));
+        assert!(frame.iter().all(|s| s.is_finite()));
+        let mut frame = [0.1_f32; INTERNAL_FRAME_SAMPLES];
+        dynamics.process_frame_with_probability(&mut frame, Some(f32::INFINITY));
+        assert!(frame.iter().all(|s| s.is_finite()));
     }
 
     #[test]
