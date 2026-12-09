@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#5b8cff"/>
+  <g transform="translate(8 8)" fill="#ffffff">
+    <rect x="5.8" y="2" width="6" height="6" rx="1.5"/><rect x="13.4" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="2" width="6" height="6" rx="1.5"/>
+    <rect x="5.8" y="9.6" width="6" height="6" rx="1.5"/><rect x="13.4" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="9.6" width="6" height="6" rx="1.5"/>
+    <rect x="5.8" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="17.2" width="6" height="6" rx="1.5"/><rect x="21" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="17.2" width="6" height="6" rx="1.5"/><rect x="36.2" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/>
+    <rect x="5.8" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="24.8" width="6" height="6" rx="1.5"/><rect x="21" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="24.8" width="6" height="6" rx="1.5"/><rect x="36.2" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/>
+    <rect x="5.8" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="32.4" width="6" height="6" rx="1.5"/><rect x="28.6" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/>
+    <rect x="5.8" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="40" width="6" height="6" rx="1.5"/><rect x="28.6" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="40" width="6" height="6" rx="1.5" opacity=".22"/>
+  </g>
+</svg>

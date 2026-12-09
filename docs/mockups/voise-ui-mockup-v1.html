@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voise UI Mockup v1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: 'Figtree', system-ui, sans-serif;
+    background: #141418;
+    min-height: 100vh;
+    padding: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .voise-app {
+    --v-font-sans: 'Figtree', system-ui, sans-serif;
+    --v-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    width: 100%;
+    max-width: 1060px;
+    border-radius: 12px;
+    overflow: hidden;
+    font-family: var(--v-font-sans);
+    border: 1px solid var(--v-border);
+    background: var(--v-bg);
+    color: var(--v-fg);
+    transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+    user-select: none;
+  }
+
+  .voise-app[data-theme="dark"] {
+    --v-bg: #09090b;
+    --v-sidebar: #0e0e11;
+    --v-surface: #131317;
+    --v-surface-2: #1a1a20;
+    --v-surface-hover: #22222a;
+    --v-border: #26262e;
+    --v-border-subtle: #1e1e25;
+    --v-fg: #f4f4f5;
+    --v-muted: #9898a6;
+    --v-faint: #626270;
+    --v-accent: #14d8e8;
+    --v-accent-soft: rgba(20, 216, 232, 0.13);
+    --v-accent-border: rgba(20, 216, 232, 0.34);
+    --v-accent-fg: #04191c;
+    --v-green: #22c55e;
+    --v-green-soft: rgba(34, 197, 94, 0.14);
+    --v-amber: #f59e0b;
+    --v-amber-soft: rgba(245, 158, 11, 0.14);
+    --v-red: #ef4444;
+    --v-red-soft: rgba(239, 68, 68, 0.16);
+    --v-meter-off: #23232c;
+    --v-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .voise-app[data-theme="light"] {
+    --v-bg: #f4f5f7;
+    --v-sidebar: #ffffff;
+    --v-surface: #ffffff;
+    --v-surface-2: #f1f3f6;
+    --v-surface-hover: #e7eaef;
+    --v-border: #e1e4ea;
+    --v-border-subtle: #eceef2;
+    --v-fg: #111318;
+    --v-muted: #5a6170;
+    --v-faint: #8b92a1;
+    --v-accent: #0891b2;
+    --v-accent-soft: rgba(8, 145, 178, 0.11);
+    --v-accent-border: rgba(8, 145, 178, 0.35);
+    --v-accent-fg: #ffffff;
+    --v-green: #16a34a;
+    --v-green-soft: rgba(22, 163, 74, 0.12);
+    --v-amber: #d97706;
+    --v-amber-soft: rgba(217, 119, 6, 0.12);
+    --v-red: #dc2626;
+    --v-red-soft: rgba(220, 38, 38, 0.12);
+    --v-meter-off: #e2e5ec;
+    --v-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  }
+
+  .v-titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--v-sidebar);
+    border-bottom: 1px solid var(--v-border);
+    gap: 12px;
+  }
+
+  .v-brand { display: flex; align-items: center; gap: 10px; }
+
+  .v-logo {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--v-accent);
+    color: var(--v-accent-fg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: -0.02em;
+  }
+
+  .v-brand-name { font-weight: 700; font-size: 14px; letter-spacing: -0.01em; }
+  .v-brand-sub { font-size: 11px; color: var(--v-muted); margin-left: 2px; }
+  .v-title-right { display: flex; align-items: center; gap: 8px; }
+
+  .v-pill-metric {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--v-surface-2);
+    border: 1px solid var(--v-border);
+    font-family: var(--v-font-mono);
+    font-size: 11px;
+    color: var(--v-muted);
+  }
+
+  .v-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--v-green); }
+  .v-dot.off { background: var(--v-faint); }
+
+  .v-icon-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface-2);
+    color: var(--v-fg);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--v-font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+  }
+
+  .v-icon-btn:hover { background: var(--v-surface-hover); }
+
+  .v-body { display: grid; grid-template-columns: 56px 1fr 252px; min-height: 540px; }
+
+  .v-sidebar {
+    background: var(--v-sidebar);
+    border-right: 1px solid var(--v-border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 0;
+    gap: 6px;
+  }
+
+  .v-nav-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--v-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .v-nav-btn:hover { background: var(--v-surface-2); color: var(--v-fg); }
+  .v-nav-btn.active { background: var(--v-accent-soft); border-color: var(--v-accent-border); color: var(--v-accent); }
+  .v-nav-btn.soon { opacity: 0.45; }
+  .v-nav-spacer { flex: 1; }
+
+  .v-main { display: flex; flex-direction: column; min-width: 0; background: var(--v-bg); }
+
+  .v-top-tabs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px 0 20px;
+    border-bottom: 1px solid var(--v-border);
+    gap: 12px;
+  }
+
+  .v-tabs-row { display: flex; gap: 4px; }
+
+  .v-tab {
+    padding: 8px 12px 10px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--v-muted);
+    border-bottom: 2px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    background: transparent;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    font-family: var(--v-font-sans);
+  }
+
+  .v-tab.active { color: var(--v-fg); border-bottom-color: var(--v-accent); }
+  .v-tab.soon { opacity: 0.5; cursor: default; }
+
+  .v-badge-soon {
+    font-size: 9px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--v-surface-2);
+    border: 1px solid var(--v-border);
+    color: var(--v-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .v-content { padding: 16px 20px 18px 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+  .v-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+  .v-seg {
+    display: inline-flex;
+    background: var(--v-surface);
+    border: 1px solid var(--v-border);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .v-seg-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--v-muted);
+    font-family: var(--v-font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.14s ease;
+  }
+
+  .v-seg-btn.active { background: var(--v-accent-soft); color: var(--v-accent); }
+
+  .v-ghost-btn {
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface);
+    color: var(--v-muted);
+    font-family: var(--v-font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .v-ghost-btn:hover { color: var(--v-fg); background: var(--v-surface-hover); }
+  .v-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  .v-card {
+    background: var(--v-surface);
+    border: 1px solid var(--v-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .v-card-head { display: flex; align-items: center; justify-content: space-between; }
+  .v-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--v-faint); }
+  .v-card-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+
+  .v-select {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface-2);
+    color: var(--v-fg);
+    font-family: var(--v-font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    outline: none;
+  }
+
+  .v-meter { display: grid; grid-template-columns: repeat(28, 1fr); gap: 3px; align-items: center; height: 10px; }
+  .v-meter-seg { height: 6px; border-radius: 999px; background: var(--v-meter-off); transition: background-color 0.08s ease; }
+  .v-meter-seg.on-green { background: var(--v-green); }
+  .v-meter-seg.on-cyan { background: var(--v-accent); }
+  .v-meter-seg.on-amber { background: var(--v-amber); }
+
+  .v-slider-row { display: flex; align-items: center; gap: 10px; }
+
+  .v-range {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--v-border);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .v-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--v-accent);
+    border: 2px solid var(--v-surface);
+    cursor: pointer;
+  }
+
+  .v-val-chip {
+    min-width: 44px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface-2);
+    font-family: var(--v-font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--v-fg);
+  }
+
+  .v-section-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+  .v-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .v-toggle-label { font-size: 13px; font-weight: 600; }
+  .v-desc { font-size: 11.5px; line-height: 1.45; color: var(--v-muted); }
+
+  .v-switch {
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--v-border);
+    border: none;
+    padding: 3px;
+    cursor: pointer;
+    position: relative;
+    transition: background-color 0.16s ease;
+    flex-shrink: 0;
+  }
+
+  .v-switch.on { background: var(--v-accent); }
+  .v-switch-knob { width: 16px; height: 16px; border-radius: 999px; background: #ffffff; display: block; transition: transform 0.16s ease; }
+  .v-switch.on .v-switch-knob { transform: translateX(16px); }
+
+  .v-engine-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
+
+  .v-engine-opt {
+    padding: 9px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface-2);
+    text-align: left;
+    cursor: pointer;
+    font-family: var(--v-font-sans);
+    color: var(--v-fg);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: all 0.14s ease;
+  }
+
+  .v-engine-opt.active { background: var(--v-accent-soft); border-color: var(--v-accent-border); }
+  .v-engine-opt-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; }
+  .v-engine-tag { font-family: var(--v-font-mono); font-size: 10px; font-weight: 500; color: var(--v-muted); }
+  .v-engine-opt.active .v-engine-tag { color: var(--v-accent); }
+  .v-engine-sub { font-size: 11px; color: var(--v-muted); }
+
+  .v-mixer-grid { display: grid; grid-template-columns: 1fr 1.55fr 1.25fr; gap: 12px; }
+  .v-fader-cols { display: flex; justify-content: space-around; gap: 8px; padding-top: 6px; }
+  .v-fader-col { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 56px; }
+  .v-fader-track-wrap { height: 150px; display: flex; align-items: center; justify-content: center; position: relative; }
+  .v-vrange { writing-mode: vertical-lr; direction: rtl; height: 140px; width: 6px; accent-color: var(--v-accent); cursor: pointer; }
+  .v-vrange.mon { accent-color: var(--v-amber); }
+  .v-fader-name { font-size: 11px; font-weight: 600; color: var(--v-muted); text-align: center; }
+
+  .v-bottom-dock { padding: 12px 20px 14px 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; border-top: 1px solid var(--v-border-subtle); }
+
+  .v-dock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: var(--v-surface);
+    border: 1px solid var(--v-border);
+    box-shadow: var(--v-shadow);
+  }
+
+  .v-dock-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: 1px solid var(--v-border);
+    background: var(--v-surface-2);
+    color: var(--v-fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .v-dock-btn:hover { background: var(--v-surface-hover); }
+  .v-dock-btn.primary-mic { width: 44px; height: 44px; background: var(--v-accent); border-color: var(--v-accent); color: var(--v-accent-fg); }
+  .v-dock-btn.primary-mic.muted { background: var(--v-red-soft); border-color: var(--v-red); color: var(--v-red); }
+  .v-dock-btn.on { background: var(--v-accent-soft); border-color: var(--v-accent-border); color: var(--v-accent); }
+  .v-dock-btn.power-off { background: var(--v-red-soft); border-color: var(--v-red); color: var(--v-red); }
+  .v-dock-status { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--v-muted); font-family: var(--v-font-mono); }
+
+  .v-right { background: var(--v-sidebar); border-left: 1px solid var(--v-border); padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .v-preset-hero { border-radius: 12px; border: 1px solid var(--v-accent-border); background: var(--v-accent-soft); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .v-preset-top { display: flex; align-items: center; justify-content: space-between; }
+  .v-preset-icon { width: 34px; height: 34px; border-radius: 10px; background: var(--v-accent); color: var(--v-accent-fg); display: flex; align-items: center; justify-content: center; }
+  .v-preset-name { font-size: 15px; font-weight: 700; }
+  .v-preset-sub { font-size: 11.5px; color: var(--v-muted); }
+  .v-eq-list { display: flex; flex-direction: column; gap: 10px; }
+  .v-eq-row { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--v-border); background: var(--v-surface); }
+  .v-eq-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+  .v-eq-num { font-family: var(--v-font-mono); font-size: 11.5px; color: var(--v-accent); }
+  .v-preset-pills { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .v-preset-pill { padding: 7px 8px; border-radius: 8px; border: 1px solid var(--v-border); background: var(--v-surface); color: var(--v-muted); font-family: var(--v-font-sans); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  .v-preset-pill.active { background: var(--v-accent-soft); border-color: var(--v-accent-border); color: var(--v-accent); }
+  .v-hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="voise-app" id="voiseApp" data-theme="dark">
+  <div class="v-titlebar">
+    <div class="v-brand">
+      <div class="v-logo">V</div>
+      <div>
+        <span class="v-brand-name">Voise</span>
+        <span class="v-brand-sub">Voice Without Noise</span>
+      </div>
+    </div>
+    <div class="v-title-right">
+      <div class="v-pill-metric">
+        <span class="v-dot" id="liveDot"></span>
+        <span id="metricText">~32 MB · 48 kHz · 10 ms</span>
+      </div>
+      <button class="v-icon-btn" id="themeBtn" type="button" title="Toggle Dark / Light theme">
+        <span id="themeIcon"></span>
+        <span id="themeLabel">Light</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="v-body">
+    <aside class="v-sidebar">
+      <button class="v-nav-btn active" type="button" title="Audio Settings">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+      </button>
+      <button class="v-nav-btn soon" type="button" title="Soundboard (Phase 5)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </button>
+      <button class="v-nav-btn soon" type="button" title="Voice Lab / FX (Phase 6)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>
+      </button>
+      <button class="v-nav-btn soon" type="button" title="Shortcuts (Phase 5)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.001"/><path d="M10 8h.001"/><path d="M14 8h.001"/><path d="M18 8h.001"/><path d="M8 12h.001"/><path d="M12 12h.001"/><path d="M16 12h.001"/><path d="M7 16h10"/></svg>
+      </button>
+      <div class="v-nav-spacer"></div>
+      <button class="v-nav-btn" type="button" title="General Settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </aside>
+
+    <main class="v-main">
+      <div class="v-top-tabs">
+        <div class="v-tabs-row">
+          <button class="v-tab active" type="button">Audio</button>
+          <button class="v-tab soon" type="button">General</button>
+          <button class="v-tab soon" type="button">Shortcuts <span class="v-badge-soon">Soon</span></button>
+        </div>
+      </div>
+
+      <div class="v-content">
+        <div class="v-mode-row">
+          <div class="v-seg">
+            <button class="v-seg-btn active" id="btnBasic" type="button">Basic Mode</button>
+            <button class="v-seg-btn" id="btnMixer" type="button">Mixer Mode</button>
+          </div>
+          <button class="v-ghost-btn" id="btnReset" type="button">Reset to default</button>
+        </div>
+
+        <div id="viewBasic" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="v-grid-2">
+            <div class="v-card">
+              <div class="v-card-head">
+                <div>
+                  <div class="v-eyebrow">Input</div>
+                  <div class="v-card-title">Microphone</div>
+                </div>
+              </div>
+              <select class="v-select">
+                <option selected>Microphone (KiiP M9)</option>
+                <option>Microphone (Realtek(R) Audio)</option>
+              </select>
+              <div class="v-meter" id="inputMeter"></div>
+              <div class="v-slider-row">
+                <input class="v-range" id="inVol" type="range" min="0" max="150" value="80">
+                <span class="v-val-chip" id="inVolVal">80</span>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-card-head">
+                <div>
+                  <div class="v-eyebrow">Output &amp; Virtual Mic</div>
+                  <div class="v-card-title">Monitor Headphones</div>
+                </div>
+              </div>
+              <select class="v-select">
+                <option selected>Headphones (Realtek(R) Audio)</option>
+                <option>Speakers (Realtek(R) Audio)</option>
+              </select>
+              <div class="v-desc" style="font-family:var(--v-font-mono);font-size:11px;">Virtual Mic: CABLE Input (VB-Audio)</div>
+              <div class="v-slider-row">
+                <input class="v-range" id="outVol" type="range" min="0" max="100" value="100">
+                <span class="v-val-chip" id="outVolVal">100</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="v-section-title">
+            <span>Noise Suppression &amp; Processing</span>
+          </div>
+
+          <div class="v-grid-2">
+            <div class="v-card">
+              <div class="v-toggle-row">
+                <span class="v-toggle-label">Background Noise Reduction</span>
+                <button class="v-switch on" id="swNr" type="button" aria-label="Toggle Noise Reduction"><span class="v-switch-knob"></span></button>
+              </div>
+              <p class="v-desc">Suppresses fan, keyboard, and room noise in real time on 48 kHz frames.</p>
+              <div class="v-engine-cards">
+                <button class="v-engine-opt" id="engRnnoise" type="button">
+                  <div class="v-engine-opt-top"><span>RNNoise</span><span class="v-engine-tag">Lite</span></div>
+                  <span class="v-engine-sub">Same as Voicemod · ~1% CPU</span>
+                </button>
+                <button class="v-engine-opt active" id="engDeep" type="button">
+                  <div class="v-engine-opt-top"><span>DeepFilterNet3</span><span class="v-engine-tag">Deep</span></div>
+                  <span class="v-engine-sub">Cleaner speech · Pure Rust</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-toggle-row">
+                <span class="v-toggle-label">Noise Gate</span>
+                <button class="v-switch" id="swGate" type="button" aria-label="Toggle Noise Gate"><span class="v-switch-knob"></span></button>
+              </div>
+              <p class="v-desc">Cuts all remaining audio below threshold when you are not speaking.</p>
+              <div class="v-slider-row" style="margin-top:4px;">
+                <input class="v-range" id="gateSlider" type="range" min="-80" max="-10" value="-50">
+                <span class="v-val-chip" id="gateVal">-50 dB</span>
+              </div>
+              <div class="v-toggle-row" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--v-border-subtle);">
+                <span style="font-size:12px;font-weight:600;color:var(--v-muted);">Bypass Windows Audio FX</span>
+                <button class="v-switch" id="swRaw" type="button" aria-label="Toggle Bypass Windows Audio FX"><span class="v-switch-knob"></span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="viewMixer" class="v-hidden">
+          <div class="v-mixer-grid">
+            <div class="v-card">
+              <div class="v-eyebrow">Input</div>
+              <div class="v-card-title">KiiP M9</div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange" id="mixIn" type="range" min="0" max="150" value="80">
+                  </div>
+                  <span class="v-val-chip" id="mixInVal">80</span>
+                  <span class="v-fader-name">Mic Gain</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-eyebrow">Channels (Monitor vs Virtual Mic)</div>
+              <div class="v-card-title">Voices &amp; Sounds</div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange mon" id="mixVoiceMon" type="range" min="0" max="100" value="100">
+                  </div>
+                  <span class="v-val-chip" id="mixVoiceMonVal">100</span>
+                  <span class="v-fader-name">Voice · Mon</span>
+                </div>
+                <div class="v-fader-col">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange" id="mixVoiceVirt" type="range" min="0" max="100" value="100">
+                  </div>
+                  <span class="v-val-chip" id="mixVoiceVirtVal">100</span>
+                  <span class="v-fader-name">Voice · Mic</span>
+                </div>
+                <div class="v-fader-col" style="opacity:0.55;">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange mon" id="mixSfxMon" type="range" min="0" max="100" value="50">
+                  </div>
+                  <span class="v-val-chip" id="mixSfxMonVal">50</span>
+                  <span class="v-fader-name">SFX · Mon</span>
+                </div>
+                <div class="v-fader-col" style="opacity:0.55;">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange" id="mixSfxVirt" type="range" min="0" max="100" value="50">
+                  </div>
+                  <span class="v-val-chip" id="mixSfxVirtVal">50</span>
+                  <span class="v-fader-name">SFX · Mic</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-eyebrow">Master Output</div>
+              <div class="v-card-title">Buses</div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange mon" id="mixOutMon" type="range" min="0" max="100" value="100">
+                  </div>
+                  <span class="v-val-chip" id="mixOutMonVal">100</span>
+                  <span class="v-fader-name">Headphones</span>
+                </div>
+                <div class="v-fader-col">
+                  <div class="v-fader-track-wrap">
+                    <input class="v-vrange" id="mixOutVirt" type="range" min="0" max="100" value="100">
+                  </div>
+                  <span class="v-val-chip" id="mixOutVirtVal">100</span>
+                  <span class="v-fader-name">Virtual Mic</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="v-bottom-dock">
+        <div class="v-dock-pill">
+          <button class="v-dock-btn on" id="btnPower" type="button" title="Toggle Processing Engine">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/></svg>
+          </button>
+          <button class="v-dock-btn primary-mic" id="btnMute" type="button" title="Mute / Unmute Mic">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          </button>
+          <button class="v-dock-btn" id="btnHear" type="button" title="Hear Myself (Monitor)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>
+          </button>
+        </div>
+        <div class="v-dock-status">
+          <span class="v-dot" id="dockDot"></span>
+          <span id="dockText">Active · DeepFilterNet3 → CABLE Output (VB-Audio)</span>
+        </div>
+      </div>
+    </main>
+
+    <aside class="v-right">
+      <div class="v-preset-hero">
+        <div class="v-preset-top">
+          <div class="v-preset-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          </div>
+          <span class="v-badge-soon" style="color:var(--v-accent);border-color:var(--v-accent-border);">Active</span>
+        </div>
+        <div>
+          <div class="v-preset-name" id="presetName">Clean Mic</div>
+          <div class="v-preset-sub" id="presetSub">3-band vocal EQ + soft limiter</div>
+        </div>
+      </div>
+
+      <div class="v-preset-pills">
+        <button class="v-preset-pill active" id="preClean" type="button">Clean Mic</button>
+        <button class="v-preset-pill" id="preFlat" type="button">Flat / Raw</button>
+      </div>
+
+      <div class="v-eq-list">
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Voice Volume</span><span class="v-eq-num" id="eqVolVal">100</span></div>
+          <input class="v-range" id="eqVol" type="range" min="0" max="150" value="100">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Bass</span><span class="v-eq-num" id="eqBassVal">50</span></div>
+          <input class="v-range" id="eqBass" type="range" min="0" max="100" value="50">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Mid</span><span class="v-eq-num" id="eqMidVal">79</span></div>
+          <input class="v-range" id="eqMid" type="range" min="0" max="100" value="79">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Treble</span><span class="v-eq-num" id="eqTrebleVal">50</span></div>
+          <input class="v-range" id="eqTreble" type="range" min="0" max="100" value="50">
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const app = document.getElementById('voiseApp');
+  const themeBtn = document.getElementById('themeBtn');
+  const themeLabel = document.getElementById('themeLabel');
+  const themeIcon = document.getElementById('themeIcon');
+
+  const sunSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+  const moonSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+
+  function syncThemeUi() {
+    const isDark = app.getAttribute('data-theme') === 'dark';
+    themeIcon.innerHTML = isDark ? sunSvg : moonSvg;
+    themeLabel.textContent = isDark ? 'Light' : 'Dark';
+    document.body.style.background = isDark ? '#141418' : '#e6e8ee';
+  }
+  syncThemeUi();
+
+  themeBtn.addEventListener('click', () => {
+    const next = app.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    app.setAttribute('data-theme', next);
+    syncThemeUi();
+  });
+
+  const btnBasic = document.getElementById('btnBasic');
+  const btnMixer = document.getElementById('btnMixer');
+  const viewBasic = document.getElementById('viewBasic');
+  const viewMixer = document.getElementById('viewMixer');
+
+  btnBasic.addEventListener('click', () => {
+    btnBasic.classList.add('active');
+    btnMixer.classList.remove('active');
+    viewBasic.classList.remove('v-hidden');
+    viewMixer.classList.add('v-hidden');
+  });
+
+  btnMixer.addEventListener('click', () => {
+    btnMixer.classList.add('active');
+    btnBasic.classList.remove('active');
+    viewMixer.classList.remove('v-hidden');
+    viewBasic.classList.add('v-hidden');
+  });
+
+  const state = { nr: true, engine: 'deep', power: true, muted: false, hear: false };
+
+  function updateStatus() {
+    const dockDot = document.getElementById('dockDot');
+    const liveDot = document.getElementById('liveDot');
+    const dockText = document.getElementById('dockText');
+    const metricText = document.getElementById('metricText');
+    const engName = state.engine === 'deep' ? 'DeepFilterNet3' : 'RNNoise';
+    const ram = state.engine === 'deep' ? '~32 MB' : '~18 MB';
+    metricText.textContent = ram + ' · 48 kHz · 10 ms';
+
+    if (!state.power) {
+      dockDot.classList.add('off');
+      liveDot.classList.add('off');
+      dockText.textContent = 'Bypassed · Direct mic passthrough';
+    } else if (state.muted) {
+      dockDot.classList.add('off');
+      liveDot.classList.remove('off');
+      dockText.textContent = 'Mic Muted · Output silenced';
+    } else {
+      dockDot.classList.remove('off');
+      liveDot.classList.remove('off');
+      const mode = state.nr ? engName : 'NR Off';
+      dockText.textContent = 'Active · ' + mode + (state.hear ? ' + Monitor' : '') + ' → CABLE Output';
+    }
+  }
+
+  function bindSwitch(id, onToggle) {
+    const el = document.getElementById(id);
+    el.addEventListener('click', () => {
+      el.classList.toggle('on');
+      if (onToggle) onToggle(el.classList.contains('on'));
+    });
+  }
+
+  bindSwitch('swNr', (on) => { state.nr = on; updateStatus(); });
+  bindSwitch('swGate');
+  bindSwitch('swRaw');
+
+  const engRnnoise = document.getElementById('engRnnoise');
+  const engDeep = document.getElementById('engDeep');
+  engRnnoise.addEventListener('click', () => {
+    state.engine = 'rnnoise';
+    engRnnoise.classList.add('active');
+    engDeep.classList.remove('active');
+    updateStatus();
+  });
+  engDeep.addEventListener('click', () => {
+    state.engine = 'deep';
+    engDeep.classList.add('active');
+    engRnnoise.classList.remove('active');
+    updateStatus();
+  });
+
+  function bindRange(id, labelId, suffix) {
+    const r = document.getElementById(id);
+    const l = document.getElementById(labelId);
+    r.addEventListener('input', () => { l.textContent = r.value + (suffix || ''); });
+  }
+
+  bindRange('inVol', 'inVolVal');
+  bindRange('outVol', 'outVolVal');
+  bindRange('gateSlider', 'gateVal', ' dB');
+  bindRange('eqVol', 'eqVolVal');
+  bindRange('eqBass', 'eqBassVal');
+  bindRange('eqMid', 'eqMidVal');
+  bindRange('eqTreble', 'eqTrebleVal');
+  bindRange('mixIn', 'mixInVal');
+  bindRange('mixVoiceMon', 'mixVoiceMonVal');
+  bindRange('mixVoiceVirt', 'mixVoiceVirtVal');
+  bindRange('mixSfxMon', 'mixSfxMonVal');
+  bindRange('mixSfxVirt', 'mixSfxVirtVal');
+  bindRange('mixOutMon', 'mixOutMonVal');
+  bindRange('mixOutVirt', 'mixOutVirtVal');
+
+  const btnPower = document.getElementById('btnPower');
+  const btnMute = document.getElementById('btnMute');
+  const btnHear = document.getElementById('btnHear');
+
+  btnPower.addEventListener('click', () => {
+    state.power = !state.power;
+    btnPower.classList.toggle('on', state.power);
+    btnPower.classList.toggle('power-off', !state.power);
+    updateStatus();
+  });
+
+  btnMute.addEventListener('click', () => {
+    state.muted = !state.muted;
+    btnMute.classList.toggle('muted', state.muted);
+    updateStatus();
+  });
+
+  btnHear.addEventListener('click', () => {
+    state.hear = !state.hear;
+    btnHear.classList.toggle('on', state.hear);
+    updateStatus();
+  });
+
+  const preClean = document.getElementById('preClean');
+  const preFlat = document.getElementById('preFlat');
+  const presetName = document.getElementById('presetName');
+  const presetSub = document.getElementById('presetSub');
+
+  function setEq(v, b, m, t) {
+    document.getElementById('eqVol').value = v; document.getElementById('eqVolVal').textContent = v;
+    document.getElementById('eqBass').value = b; document.getElementById('eqBassVal').textContent = b;
+    document.getElementById('eqMid').value = m; document.getElementById('eqMidVal').textContent = m;
+    document.getElementById('eqTreble').value = t; document.getElementById('eqTrebleVal').textContent = t;
+  }
+
+  preClean.addEventListener('click', () => {
+    preClean.classList.add('active'); preFlat.classList.remove('active');
+    presetName.textContent = 'Clean Mic';
+    presetSub.textContent = '3-band vocal EQ + soft limiter';
+    setEq(100, 50, 79, 50);
+  });
+
+  preFlat.addEventListener('click', () => {
+    preFlat.classList.add('active'); preClean.classList.remove('active');
+    presetName.textContent = 'Flat / Raw';
+    presetSub.textContent = 'Neutral EQ, denoiser only';
+    setEq(100, 50, 50, 50);
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => {
+    document.getElementById('inVol').value = 80; document.getElementById('inVolVal').textContent = '80';
+    document.getElementById('outVol').value = 100; document.getElementById('outVolVal').textContent = '100';
+    document.getElementById('gateSlider').value = -50; document.getElementById('gateVal').textContent = '-50 dB';
+    preClean.click();
+  });
+
+  const meterEl = document.getElementById('inputMeter');
+  const segs = [];
+  for (let i = 0; i < 28; i++) {
+    const s = document.createElement('div');
+    s.className = 'v-meter-seg';
+    meterEl.appendChild(s);
+    segs.push(s);
+  }
+
+  let tick = 0;
+  setInterval(() => {
+    tick += 0.32;
+    const activeCount = state.muted ? 0 : Math.max(2, Math.min(24, Math.round(10 + Math.sin(tick) * 6 + Math.sin(tick * 2.7) * 3)));
+    for (let i = 0; i < segs.length; i++) {
+      segs[i].className = 'v-meter-seg';
+      if (i < activeCount) {
+        if (i < 16) segs[i].classList.add('on-green');
+        else if (i < 22) segs[i].classList.add('on-cyan');
+        else segs[i].classList.add('on-amber');
+      }
+    }
+  }, 110);
+
+  updateStatus();
+</script>
+</body>
+</html>

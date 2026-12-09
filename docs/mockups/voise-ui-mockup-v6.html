@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Voise UI Mockup v6</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: 'Figtree', system-ui, sans-serif;
+    background: #141418;
+    min-height: 100vh;
+    padding: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, select, input { font: inherit; color: inherit; }
+
+  .voise-app {
+    --v-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    width: 100%;
+    max-width: 1060px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--v-border);
+    background: var(--v-bg);
+    color: var(--v-fg);
+    font-size: 13px;
+    transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+    user-select: none;
+  }
+
+  .voise-app[data-theme="dark"] {
+    --v-bg: #09090b;
+    --v-sidebar: #0f0f12;
+    --v-surface: #17171c;
+    --v-surface-2: #22222a;
+    --v-surface-hover: #2d2d37;
+    --v-border: #34343f;
+    --v-border-subtle: #25252f;
+    --v-fg: #fafafa;
+    --v-muted: #b6b6c2;
+    --v-faint: #777785;
+    --v-accent: #5b8cff;
+    --v-accent-fg: #ffffff;
+    --v-accent-soft: rgba(91, 140, 255, .16);
+    --v-track: #3a3a46;
+    --v-thumb: #ffffff;
+    --v-green: #22c55e;
+    --v-amber: #f59e0b;
+    --v-amber-soft: rgba(245, 158, 11, .14);
+    --v-red: #ef4444;
+    --v-red-soft: rgba(239, 68, 68, .18);
+    --v-meter-off: #2c2c36;
+    --v-shadow: 0 12px 32px rgba(0, 0, 0, .55);
+  }
+
+  .voise-app[data-theme="light"] {
+    --v-bg: #eef0f3;
+    --v-sidebar: #ffffff;
+    --v-surface: #ffffff;
+    --v-surface-2: #e9ecf1;
+    --v-surface-hover: #dde1e8;
+    --v-border: #cfd5de;
+    --v-border-subtle: #e3e7ee;
+    --v-fg: #0d0f14;
+    --v-muted: #474e5c;
+    --v-faint: #7d8494;
+    --v-accent: #2f5fe0;
+    --v-accent-fg: #ffffff;
+    --v-accent-soft: rgba(47, 95, 224, .12);
+    --v-track: #cdd3dc;
+    --v-thumb: #ffffff;
+    --v-green: #15803d;
+    --v-amber: #c2410c;
+    --v-amber-soft: rgba(194, 65, 12, .11);
+    --v-red: #dc2626;
+    --v-red-soft: rgba(220, 38, 38, .12);
+    --v-meter-off: #d6dbe3;
+    --v-shadow: 0 10px 28px rgba(15, 23, 42, .16);
+  }
+
+  .v-titlebar { display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 16px; background: var(--v-sidebar); border-bottom: 1px solid var(--v-border); }
+  .v-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+  .v-logo { width: 28px; height: 28px; border-radius: 8px; background: var(--v-accent); color: var(--v-accent-fg); display: grid; place-items: center; }
+  .v-title-right { display: flex; align-items: center; gap: 8px; }
+
+  .v-pill-metric { height: 32px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; background: var(--v-surface-2); border: 1px solid var(--v-border); font-family: var(--v-font-mono); font-size: 12px; color: var(--v-fg); }
+  .v-icon-btn { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--v-border); background: var(--v-surface-2); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color .14s ease; }
+  .v-icon-btn:hover { background: var(--v-surface-hover); }
+
+  .v-top-tabs { display: flex; align-items: center; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--v-border); }
+  .v-tab { height: 40px; padding: 0 12px; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--v-muted); font-size: 14px; font-weight: 600; cursor: pointer; }
+  .v-tab:hover { color: var(--v-fg); }
+  .v-tab.active { color: var(--v-fg); border-bottom-color: var(--v-accent); }
+  .v-tab.soon { color: var(--v-faint); cursor: default; }
+
+  .v-badge-soon { height: 18px; display: inline-flex; align-items: center; padding: 0 6px; border-radius: 999px; border: 1px solid var(--v-border); background: var(--v-surface-2); color: var(--v-muted); font-size: 11px; font-weight: 600; }
+
+  .v-body { display: grid; grid-template-columns: 56px 1fr 260px; min-height: 560px; }
+  .v-sidebar { background: var(--v-sidebar); border-right: 1px solid var(--v-border); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px; }
+
+  .v-nav-btn { width: 38px; height: 38px; border-radius: 9px; border: 0; background: transparent; color: var(--v-muted); display: grid; place-items: center; cursor: pointer; transition: background-color .14s ease, color .14s ease; }
+  .v-nav-btn:hover { background: var(--v-surface-2); color: var(--v-fg); }
+  .v-nav-btn.active { background: var(--v-surface-hover); color: var(--v-fg); }
+  .v-nav-btn.soon { opacity: .45; cursor: default; }
+  .v-nav-btn.soon:hover { background: transparent; color: var(--v-muted); }
+  .v-nav-spacer { flex: 1; }
+
+  .v-main { display: flex; flex-direction: column; min-width: 0; background: var(--v-bg); }
+  .v-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px 0; }
+  .v-head-actions { display: flex; align-items: center; gap: 8px; }
+
+  .v-seg { display: inline-flex; height: 32px; align-items: center; background: var(--v-surface); border: 1px solid var(--v-border); border-radius: 8px; padding: 3px; gap: 3px; }
+  .v-seg-btn { height: 24px; padding: 0 12px; border-radius: 5px; border: 0; background: transparent; color: var(--v-muted); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background-color .14s ease, color .14s ease; }
+  .v-seg-btn:hover { color: var(--v-fg); }
+  .v-seg-btn.active { background: var(--v-surface-hover); color: var(--v-fg); }
+  .v-seg.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+
+  .v-ghost-btn { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--v-border); background: var(--v-surface); color: var(--v-fg); font-size: 13px; font-weight: 500; cursor: pointer; }
+  .v-ghost-btn:hover { background: var(--v-surface-hover); }
+
+  .v-content { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .v-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  .v-card { background: var(--v-surface); border: 1px solid var(--v-border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .v-card-title { font-size: 14px; font-weight: 600; }
+  .v-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .v-middle { height: 18px; display: flex; align-items: center; }
+
+  .v-select { width: 100%; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--v-border); background: var(--v-surface-2); font-size: 13px; font-weight: 500; outline: none; }
+  .v-select:hover { border-color: var(--v-faint); }
+
+  .v-meter { width: 100%; display: grid; grid-template-columns: repeat(28, 1fr); gap: 3px; }
+  .v-meter-seg { height: 6px; border-radius: 999px; background: var(--v-meter-off); }
+  .v-meter-seg.on { background: var(--v-accent); }
+  .v-meter-seg.on.hi { background: var(--v-amber); }
+
+  .v-slider-row { display: flex; align-items: center; gap: 12px; height: 24px; }
+  .v-slider-row .v-range { flex: 1 1 auto; width: auto; }
+
+  .v-range { -webkit-appearance: none; appearance: none; width: 100%; flex: 0 0 6px; height: 6px; border-radius: 999px; --p: 50%; background: linear-gradient(to right, var(--v-accent) var(--p), var(--v-track) var(--p)); outline: none; cursor: pointer; }
+  .v-range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 999px; background: var(--v-thumb); border: 3px solid var(--v-accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .45); transition: transform .12s ease; }
+  .v-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 999px; background: var(--v-thumb); border: 3px solid var(--v-accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+  .v-range:hover::-webkit-slider-thumb, .v-range:active::-webkit-slider-thumb { transform: scale(1.15); }
+
+  .v-val { min-width: 48px; height: 28px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-radius: 6px; border: 1px solid var(--v-border); background: var(--v-surface-2); font-family: var(--v-font-mono); font-size: 13px; font-weight: 500; color: var(--v-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .v-eq-head .v-val { height: 24px; min-width: 44px; }
+
+  .v-desc { font-size: 13px; line-height: 1.45; color: var(--v-muted); }
+  .v-toggle-label { font-size: 14px; font-weight: 600; }
+
+  .v-switch { width: 38px; height: 22px; border-radius: 999px; background: var(--v-track); border: 0; padding: 3px; cursor: pointer; flex-shrink: 0; transition: background-color .16s ease; }
+  .v-switch.on { background: var(--v-accent); }
+  .v-switch-knob { width: 16px; height: 16px; border-radius: 999px; background: #fff; display: block; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); transition: transform .16s ease; }
+  .v-switch.on .v-switch-knob { transform: translateX(16px); }
+
+  .v-mixer-grid { display: grid; grid-template-columns: 1fr 2fr 1.4fr; gap: 14px; }
+  .v-fader-cols { display: flex; justify-content: space-around; gap: 8px; padding-top: 4px; }
+  .v-fader-col { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 56px; }
+  .v-fader-col.dim { opacity: .45; }
+  .v-fader-icon { height: 16px; display: grid; place-items: center; color: var(--v-muted); }
+  .v-off { opacity: .4; pointer-events: none; transition: opacity .15s ease; }
+  .v-stack { display: flex; flex-direction: column; gap: 12px; }
+  .v-setting { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .v-setting + .v-setting { padding-top: 4px; }
+
+  .v-vrange { -webkit-appearance: none; appearance: none; writing-mode: vertical-lr; direction: rtl; width: 6px; height: 150px; border-radius: 999px; --p: 50%; background: linear-gradient(to top, var(--v-accent) var(--p), var(--v-track) var(--p)); cursor: pointer; }
+  .v-vrange::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 14px; border-radius: 4px; background: var(--v-thumb); border: 2px solid var(--v-accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+  .v-vrange::-moz-range-thumb { width: 22px; height: 10px; border-radius: 4px; background: var(--v-thumb); border: 2px solid var(--v-accent); }
+  .v-vrange:disabled { cursor: default; }
+  .v-fader-col .v-val { min-width: 44px; }
+  .v-fader-name { font-size: 12px; font-weight: 600; color: var(--v-muted); text-align: center; }
+
+  .v-sc-card { background: var(--v-surface); border: 1px solid var(--v-border); border-radius: 12px; padding: 6px 14px; display: flex; flex-direction: column; }
+  .v-sc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--v-border-subtle); min-height: 44px; }
+  .v-sc-row:last-child { border-bottom: 0; }
+  .v-sc-row.dim { opacity: .48; }
+  .v-sc-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .v-sc-label { font-size: 13px; font-weight: 500; color: var(--v-fg); }
+  .v-sc-sub { font-size: 11px; color: var(--v-faint); font-family: var(--v-font-mono); }
+
+  .v-key-wrap { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .v-key-btn { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--v-border); background: var(--v-surface-2); color: var(--v-muted); font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; transition: all .14s ease; white-space: nowrap; }
+  .v-key-btn:hover { background: var(--v-surface-hover); color: var(--v-fg); }
+  .v-key-btn.bound { font-family: var(--v-font-mono); color: var(--v-fg); font-weight: 600; background: var(--v-surface-2); border-color: var(--v-border); }
+  .v-key-btn.recording { font-family: var(--v-font-mono); color: var(--v-accent); background: var(--v-accent-soft); border-color: var(--v-accent); }
+  .v-key-btn:disabled { cursor: default; }
+
+  .v-key-clear { width: 24px; height: 28px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--v-faint); display: inline-grid; place-items: center; cursor: pointer; font-size: 14px; line-height: 1; }
+  .v-key-clear:hover { background: var(--v-surface-hover); color: var(--v-fg); border-color: var(--v-border); }
+
+  .v-banner-warn { padding: 9px 12px; border-radius: 8px; border: 1px solid var(--v-amber); background: var(--v-amber-soft); color: var(--v-fg); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+  .v-bottom-dock { padding: 14px 20px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .v-dock-pill { display: inline-flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 999px; background: var(--v-surface); border: 1px solid var(--v-border); box-shadow: var(--v-shadow); }
+  .v-dock-btn { width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--v-border); background: var(--v-surface-2); display: grid; place-items: center; cursor: pointer; transition: background-color .14s ease, color .14s ease, border-color .14s ease; }
+  .v-dock-btn:hover { background: var(--v-surface-hover); }
+  .v-dock-btn.on { background: var(--v-fg); border-color: var(--v-fg); color: var(--v-bg); }
+  .v-dock-btn.primary-mic { width: 44px; height: 44px; background: var(--v-accent); border-color: var(--v-accent); color: var(--v-accent-fg); }
+  .v-dock-btn.primary-mic.muted { background: var(--v-red-soft); border-color: var(--v-red); color: var(--v-red); }
+  .v-dock-status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--v-muted); }
+  .v-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--v-green); }
+  .v-dot.off { background: var(--v-faint); }
+
+  .v-right { background: var(--v-sidebar); border-left: 1px solid var(--v-border); padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
+  .v-preset-name { font-size: 16px; font-weight: 700; }
+  .v-eq-list { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+  .v-eq-row { display: flex; flex-direction: column; gap: 10px; }
+  .v-eq-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
+
+  .v-hidden { display: none !important; }
+
+  @media (max-width: 780px) {
+    .v-body { grid-template-columns: 48px 1fr; }
+    .v-right { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--v-border); }
+    .v-grid-2, .v-mixer-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="voise-app" id="voiseApp" data-theme="dark">
+  <div class="v-titlebar">
+    <div class="v-brand">
+      <div class="v-logo">
+        <svg width="20" height="20" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">
+          <rect x="5.8" y="2" width="6" height="6" rx="1.5"/><rect x="13.4" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="2" width="6" height="6" rx="1.5"/>
+          <rect x="5.8" y="9.6" width="6" height="6" rx="1.5"/><rect x="13.4" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="9.6" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="9.6" width="6" height="6" rx="1.5"/>
+          <rect x="5.8" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="17.2" width="6" height="6" rx="1.5"/><rect x="21" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="17.2" width="6" height="6" rx="1.5"/><rect x="36.2" y="17.2" width="6" height="6" rx="1.5" opacity=".22"/>
+          <rect x="5.8" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="24.8" width="6" height="6" rx="1.5"/><rect x="21" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/><rect x="28.6" y="24.8" width="6" height="6" rx="1.5"/><rect x="36.2" y="24.8" width="6" height="6" rx="1.5" opacity=".22"/>
+          <rect x="5.8" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="32.4" width="6" height="6" rx="1.5"/><rect x="28.6" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="32.4" width="6" height="6" rx="1.5" opacity=".22"/>
+          <rect x="5.8" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="13.4" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="21" y="40" width="6" height="6" rx="1.5"/><rect x="28.6" y="40" width="6" height="6" rx="1.5" opacity=".22"/><rect x="36.2" y="40" width="6" height="6" rx="1.5" opacity=".22"/>
+        </svg>
+      </div>
+      Voise
+    </div>
+    <div class="v-title-right">
+      <div class="v-pill-metric" title="Memory use, sample rate and frame size">
+        <span class="v-dot" id="liveDot"></span>
+        <span id="metricText">~32 MB · 48 kHz · 10 ms</span>
+      </div>
+      <button class="v-icon-btn" id="themeBtn" type="button" aria-label="Toggle theme"></button>
+    </div>
+  </div>
+
+  <div class="v-body">
+    <aside class="v-sidebar">
+      <button class="v-nav-btn active" id="navAudio" type="button" title="Audio">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+      </button>
+      <button class="v-nav-btn soon" type="button" title="Soundboard, coming later">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </button>
+      <button class="v-nav-btn soon" type="button" title="Voice lab, coming later">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>
+      </button>
+      <button class="v-nav-btn" id="navShortcuts" type="button" title="Shortcuts">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>
+      </button>
+      <div class="v-nav-spacer"></div>
+      <button class="v-nav-btn" id="navGeneral" type="button" title="General Settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </aside>
+
+    <main class="v-main">
+      <div class="v-top-tabs">
+        <button class="v-tab active" id="tabAudio" type="button">Audio</button>
+        <button class="v-tab" id="tabGeneral" type="button">General</button>
+        <button class="v-tab" id="tabShortcuts" type="button">Shortcuts</button>
+      </div>
+
+      <div class="v-page-head" id="audioHead">
+        <div class="v-head-actions">
+          <div class="v-seg">
+            <button class="v-seg-btn active" id="btnBasic" type="button">Basic Mode</button>
+            <button class="v-seg-btn" id="btnMixer" type="button">Mixer Mode</button>
+          </div>
+        </div>
+        <button class="v-ghost-btn" id="btnReset" type="button">Reset to default</button>
+      </div>
+
+      <div class="v-page-head v-hidden" id="shortcutsHead">
+        <div class="v-head-actions">
+          <div class="v-seg">
+            <button class="v-seg-btn active" id="btnSysSc" type="button">System shortcuts</button>
+            <button class="v-seg-btn" id="btnMySc" type="button">My shortcuts <span class="v-badge-soon">Soon</span></button>
+          </div>
+        </div>
+        <button class="v-ghost-btn" id="btnClearAllSc" type="button">Clear all</button>
+      </div>
+
+      <div class="v-content">
+        <div id="viewBasic" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="v-grid-2">
+            <div class="v-card">
+              <div class="v-card-title">Microphone</div>
+              <select class="v-select">
+                <option selected>KiiP M9</option>
+                <option>Realtek(R) Audio</option>
+              </select>
+              <div class="v-middle"><div class="v-meter" id="inputMeter"></div></div>
+              <div class="v-slider-row">
+                <input class="v-range" id="inVol" type="range" min="0" max="150" value="80">
+                <span class="v-val" id="inVolVal">80</span>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-card-title">Headphones</div>
+              <select class="v-select">
+                <option selected>Headphones (Realtek(R) Audio)</option>
+                <option>Speakers (Realtek(R) Audio)</option>
+              </select>
+              <div class="v-middle v-desc">Your voice goes out through CABLE Input.</div>
+              <div class="v-slider-row">
+                <input class="v-range" id="outVol" type="range" min="0" max="100" value="100">
+                <span class="v-val" id="outVolVal">100</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="v-grid-2">
+            <div class="v-card">
+              <div class="v-row">
+                <span class="v-toggle-label">Noise reduction</span>
+                <button class="v-switch on" id="swNr" type="button" aria-label="Noise reduction"><span class="v-switch-knob"></span></button>
+              </div>
+              <p class="v-desc">Removes fan, keyboard and room noise while you talk.</p>
+              <div class="v-stack" id="engBox">
+                <div class="v-seg full">
+                  <button class="v-seg-btn" id="engRnnoise" type="button">RNNoise</button>
+                  <button class="v-seg-btn active" id="engDeep" type="button">DeepFilterNet3</button>
+                </div>
+                <p class="v-desc" id="engDesc">Cleaner voice, uses more CPU.</p>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-row">
+                <span class="v-toggle-label">Noise gate</span>
+                <button class="v-switch" id="swGate" type="button" aria-label="Noise gate"><span class="v-switch-knob"></span></button>
+              </div>
+              <p class="v-desc">Silences your mic below this level when you stop talking.</p>
+              <div class="v-slider-row v-off" id="gateRow" style="height:32px">
+                <input class="v-range" id="gateSlider" type="range" min="-80" max="-10" value="-50">
+                <span class="v-val" id="gateVal">-50 dB</span>
+              </div>
+              <div class="v-row">
+                <span class="v-desc">Bypass Windows audio effects</span>
+                <button class="v-switch" id="swRaw" type="button" aria-label="Bypass Windows audio effects"><span class="v-switch-knob"></span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="viewMixer" class="v-hidden">
+          <div class="v-mixer-grid">
+            <div class="v-card">
+              <div class="v-card-title">Input</div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <span class="v-fader-icon" data-icon="mic" title="Microphone"></span>
+                  <input class="v-vrange" id="mixIn" type="range" min="0" max="150" value="80">
+                  <span class="v-val" id="mixInVal">80</span>
+                  <span class="v-fader-name">Mic gain</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-row"><span class="v-card-title">Channels</span><span class="v-desc">Sound effects come with the soundboard</span></div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <span class="v-fader-icon" data-icon="ears" title="To your headphones"></span>
+                  <input class="v-vrange" id="mixVoiceMon" type="range" min="0" max="100" value="100">
+                  <span class="v-val" id="mixVoiceMonVal">100</span>
+                  <span class="v-fader-name">Voice · Ears</span>
+                </div>
+                <div class="v-fader-col">
+                  <span class="v-fader-icon" data-icon="mic" title="To the virtual mic"></span>
+                  <input class="v-vrange" id="mixVoiceVirt" type="range" min="0" max="100" value="100">
+                  <span class="v-val" id="mixVoiceVirtVal">100</span>
+                  <span class="v-fader-name">Voice · Mic</span>
+                </div>
+                <div class="v-fader-col dim">
+                  <span class="v-fader-icon" data-icon="ears" title="To your headphones"></span>
+                  <input class="v-vrange" type="range" min="0" max="100" value="50" disabled>
+                  <span class="v-val">50</span>
+                  <span class="v-fader-name">SFX · Ears</span>
+                </div>
+                <div class="v-fader-col dim">
+                  <span class="v-fader-icon" data-icon="mic" title="To the virtual mic"></span>
+                  <input class="v-vrange" type="range" min="0" max="100" value="50" disabled>
+                  <span class="v-val">50</span>
+                  <span class="v-fader-name">SFX · Mic</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-card-title">Output</div>
+              <div class="v-fader-cols">
+                <div class="v-fader-col">
+                  <span class="v-fader-icon" data-icon="ears" title="Headphones"></span>
+                  <input class="v-vrange" id="mixOutMon" type="range" min="0" max="100" value="100">
+                  <span class="v-val" id="mixOutMonVal">100</span>
+                  <span class="v-fader-name">Headphones</span>
+                </div>
+                <div class="v-fader-col">
+                  <span class="v-fader-icon" data-icon="mic" title="Virtual mic"></span>
+                  <input class="v-vrange" id="mixOutVirt" type="range" min="0" max="100" value="100">
+                  <span class="v-val" id="mixOutVirtVal">100</span>
+                  <span class="v-fader-name">Virtual mic</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="viewGeneral" class="v-hidden">
+          <div class="v-grid-2">
+            <div class="v-card">
+              <div class="v-card-title">App</div>
+              <div class="v-setting">
+                <div>
+                  <div class="v-toggle-label">Launch at Windows startup</div>
+                  <p class="v-desc">Voise starts when you sign in to Windows.</p>
+                </div>
+                <button class="v-switch on" id="swStartup" type="button" aria-label="Launch at Windows startup"><span class="v-switch-knob"></span></button>
+              </div>
+              <div class="v-setting">
+                <div>
+                  <div class="v-toggle-label">Start minimized to tray</div>
+                  <p class="v-desc">Opens straight to the tray, with audio already running.</p>
+                </div>
+                <button class="v-switch on" id="swStartMin" type="button" aria-label="Start minimized to tray"><span class="v-switch-knob"></span></button>
+              </div>
+              <div class="v-setting">
+                <div>
+                  <div class="v-toggle-label">Close to tray</div>
+                  <p class="v-desc">The close button hides the window. Quit from the tray icon.</p>
+                </div>
+                <button class="v-switch on" id="swCloseTray" type="button" aria-label="Close to tray"><span class="v-switch-knob"></span></button>
+              </div>
+            </div>
+
+            <div class="v-card">
+              <div class="v-card-title">Virtual mic</div>
+              <select class="v-select">
+                <option selected>CABLE Input (VB-Audio Virtual Cable) · auto</option>
+                <option>Voise Microphone</option>
+              </select>
+              <p class="v-desc">Voise picks CABLE Input automatically. Change it if you renamed VB-Cable or use another virtual cable. CABLE Output can't be used as your microphone, because that loops your voice back into itself.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="viewShortcuts" class="v-hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <p class="v-desc">Global shortcuts work in the background and in games without blocking your keys. Click any button to record.</p>
+          <div class="v-banner-warn v-hidden" id="scConflict">
+            <span id="scConflictText"></span>
+            <button class="v-key-clear" id="scConflictDismiss" type="button" title="Dismiss">×</button>
+          </div>
+          <div class="v-grid-2" id="scSysGrid">
+            <div class="v-sc-card" id="scColLeft"></div>
+            <div class="v-sc-card" id="scColRight"></div>
+          </div>
+          <div class="v-card v-hidden" id="scMyBox">
+            <div class="v-card-title">My shortcuts</div>
+            <p class="v-desc">Per-soundboard clip triggers and custom voice preset shortcuts will appear here in Phase 5.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="v-bottom-dock">
+        <div class="v-dock-pill">
+          <button class="v-dock-btn on" id="btnPower" type="button" title="Turn processing on or off">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/></svg>
+          </button>
+          <button class="v-dock-btn primary-mic" id="btnMute" type="button" title="Mute or unmute mic">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          </button>
+          <button class="v-dock-btn" id="btnHear" type="button" title="Hear myself">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>
+          </button>
+        </div>
+        <div class="v-dock-status">
+          <span class="v-dot" id="dockDot"></span>
+          <span id="dockText">On · DeepFilterNet3</span>
+        </div>
+      </div>
+    </main>
+
+    <aside class="v-right">
+      <div>
+        <div class="v-preset-name" id="presetName">Clean mic</div>
+        <div class="v-desc" id="presetSub">Vocal EQ with a soft limiter.</div>
+      </div>
+
+      <div class="v-seg full">
+        <button class="v-seg-btn active" id="preClean" type="button">Clean mic</button>
+        <button class="v-seg-btn" id="preFlat" type="button">Flat</button>
+      </div>
+
+      <div class="v-eq-list">
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Volume</span><span class="v-val" id="eqVolVal">100</span></div>
+          <input class="v-range" id="eqVol" type="range" min="0" max="150" value="100">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Bass</span><span class="v-val" id="eqBassVal">50</span></div>
+          <input class="v-range" id="eqBass" type="range" min="0" max="100" value="50">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Mid</span><span class="v-val" id="eqMidVal">79</span></div>
+          <input class="v-range" id="eqMid" type="range" min="0" max="100" value="79">
+        </div>
+        <div class="v-eq-row">
+          <div class="v-eq-head"><span>Treble</span><span class="v-val" id="eqTrebleVal">50</span></div>
+          <input class="v-range" id="eqTreble" type="range" min="0" max="100" value="50">
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const app = $('voiseApp');
+
+  const sunSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+  const moonSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+  const kbdSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>';
+
+  const syncTheme = () => {
+    const isDark = app.dataset.theme === 'dark';
+    $('themeBtn').innerHTML = isDark ? sunSvg + '<span>Light</span>' : moonSvg + '<span>Dark</span>';
+    document.body.style.background = isDark ? '#141418' : '#dde1e8';
+  };
+  $('themeBtn').onclick = () => { app.dataset.theme = app.dataset.theme === 'dark' ? 'light' : 'dark'; syncTheme(); };
+  syncTheme();
+
+  function paint(r) { r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%'); }
+  document.querySelectorAll('.v-range, .v-vrange').forEach(r => { paint(r); r.addEventListener('input', () => paint(r)); });
+  function setRange(id, v, suffix) { $(id).value = v; paint($(id)); $(id + 'Val').textContent = v + (suffix || ''); }
+  function pick(active, other) { active.classList.add('active'); other.classList.remove('active'); }
+
+  const view = { tab: 'audio', mode: 'basic', scMode: 'sys' };
+
+  function setTab(tab) {
+    view.tab = tab;
+    ['tabAudio', 'tabGeneral', 'tabShortcuts'].forEach(id => $(id).classList.remove('active'));
+    ['navAudio', 'navGeneral', 'navShortcuts'].forEach(id => $(id).classList.remove('active'));
+    if (tab === 'audio') { $('tabAudio').classList.add('active'); $('navAudio').classList.add('active'); }
+    if (tab === 'general') { $('tabGeneral').classList.add('active'); $('navGeneral').classList.add('active'); }
+    if (tab === 'shortcuts') { $('tabShortcuts').classList.add('active'); $('navShortcuts').classList.add('active'); }
+    renderView();
+  }
+
+  function renderView() {
+    const isAudio = view.tab === 'audio';
+    const isGen = view.tab === 'general';
+    const isSc = view.tab === 'shortcuts';
+    $('audioHead').classList.toggle('v-hidden', !isAudio);
+    $('shortcutsHead').classList.toggle('v-hidden', !isSc);
+    $('viewBasic').classList.toggle('v-hidden', !(isAudio && view.mode === 'basic'));
+    $('viewMixer').classList.toggle('v-hidden', !(isAudio && view.mode === 'mixer'));
+    $('viewGeneral').classList.toggle('v-hidden', !isGen);
+    $('viewShortcuts').classList.toggle('v-hidden', !isSc);
+    $('scSysGrid').classList.toggle('v-hidden', !(isSc && view.scMode === 'sys'));
+    $('scMyBox').classList.toggle('v-hidden', !(isSc && view.scMode === 'my'));
+  }
+
+  $('btnBasic').onclick = () => { pick($('btnBasic'), $('btnMixer')); view.mode = 'basic'; renderView(); };
+  $('btnMixer').onclick = () => { pick($('btnMixer'), $('btnBasic')); view.mode = 'mixer'; renderView(); };
+  $('tabAudio').onclick = () => setTab('audio');
+  $('tabGeneral').onclick = () => setTab('general');
+  $('tabShortcuts').onclick = () => setTab('shortcuts');
+  $('navAudio').onclick = () => setTab('audio');
+  $('navGeneral').onclick = () => setTab('general');
+  $('navShortcuts').onclick = () => setTab('shortcuts');
+  $('btnSysSc').onclick = () => { pick($('btnSysSc'), $('btnMySc')); view.scMode = 'sys'; renderView(); };
+  $('btnMySc').onclick = () => { pick($('btnMySc'), $('btnSysSc')); view.scMode = 'my'; renderView(); };
+
+  const icons = {
+    ears: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>',
+    mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>'
+  };
+  document.querySelectorAll('.v-fader-icon').forEach(el => { el.innerHTML = icons[el.dataset.icon]; });
+
+  const shortcuts = [
+    { id: 'swap_preset', col: 'left', label: 'Swap preset', sub: 'Clean mic ↔ Flat', key: 'LAlt + F' },
+    { id: 'proc_on', col: 'left', label: 'Processing on', key: '' },
+    { id: 'proc_off', col: 'left', label: 'Processing off', key: '' },
+    { id: 'proc_toggle', col: 'left', label: 'Processing on/off', key: '' },
+    { id: 'hear_on', col: 'left', label: 'Hear myself on', key: '' },
+    { id: 'hear_off', col: 'left', label: 'Hear myself off', key: '' },
+    { id: 'hear_toggle', col: 'left', label: 'Hear myself on/off', key: '' },
+    { id: 'nr_toggle', col: 'right', label: 'Noise reduction on/off', key: '' },
+    { id: 'switch_den', col: 'right', label: 'Switch denoiser', sub: 'RNNoise ↔ DeepFilterNet3', key: '' },
+    { id: 'mute_toggle', col: 'right', label: 'Mute mic on/off', key: 'Alt + Q' },
+    { id: 'ptt', col: 'right', label: 'Push to talk', sub: 'Hold to talk · 150 ms release', key: 'Q' },
+    { id: 'bring_front', col: 'right', label: 'Bring to front', key: '' },
+    { id: 'stop_sfx', col: 'right', label: 'Stop all sounds', sub: 'Soundboard · Phase 5', key: '', soon: true }
+  ];
+
+  let recordingId = null;
+
+  function showConflict(msg) {
+    $('scConflictText').textContent = msg;
+    $('scConflict').classList.remove('v-hidden');
+  }
+  $('scConflictDismiss').onclick = () => $('scConflict').classList.add('v-hidden');
+
+  function renderShortcuts() {
+    $('scColLeft').innerHTML = '';
+    $('scColRight').innerHTML = '';
+    shortcuts.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'v-sc-row' + (item.soon ? ' dim' : '');
+      const meta = document.createElement('div');
+      meta.className = 'v-sc-meta';
+      const lbl = document.createElement('span');
+      lbl.className = 'v-sc-label';
+      lbl.textContent = item.label;
+      meta.appendChild(lbl);
+      if (item.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'v-sc-sub';
+        sub.textContent = item.sub;
+        meta.appendChild(sub);
+      }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'v-key-wrap';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.disabled = !!item.soon;
+
+      if (recordingId === item.id) {
+        btn.className = 'v-key-btn recording';
+        btn.textContent = 'Press keys... (Esc)';
+      } else if (item.key) {
+        btn.className = 'v-key-btn bound';
+        btn.textContent = item.key;
+      } else {
+        btn.className = 'v-key-btn';
+        btn.innerHTML = item.soon ? 'Soon' : kbdSvg + '<span>Add shortcut</span>';
+      }
+
+      if (!item.soon) {
+        btn.onclick = () => {
+          recordingId = recordingId === item.id ? null : item.id;
+          renderShortcuts();
+        };
+      }
+      wrap.appendChild(btn);
+
+      if (item.key && !item.soon && recordingId !== item.id) {
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'v-key-clear';
+        clr.title = 'Clear shortcut';
+        clr.textContent = '×';
+        clr.onclick = () => { item.key = ''; renderShortcuts(); };
+        wrap.appendChild(clr);
+      }
+
+      row.appendChild(meta);
+      row.appendChild(wrap);
+      (item.col === 'left' ? $('scColLeft') : $('scColRight')).appendChild(row);
+    });
+  }
+
+  $('btnClearAllSc').onclick = () => {
+    recordingId = null;
+    shortcuts.forEach(s => { if (!s.soon) s.key = ''; });
+    $('scConflict').classList.add('v-hidden');
+    renderShortcuts();
+  };
+
+  const activeMods = { LAlt: false, RAlt: false, LCtrl: false, RCtrl: false, LShift: false, RShift: false };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'AltLeft') activeMods.LAlt = true;
+    if (e.code === 'AltRight') activeMods.RAlt = true;
+    if (e.code === 'ControlLeft') activeMods.LCtrl = true;
+    if (e.code === 'ControlRight') activeMods.RCtrl = true;
+    if (e.code === 'ShiftLeft') activeMods.LShift = true;
+    if (e.code === 'ShiftRight') activeMods.RShift = true;
+    if (!recordingId) return;
+    e.preventDefault();
+    if (e.key === 'Escape') { recordingId = null; renderShortcuts(); return; }
+    if (['Alt', 'Control', 'Shift', 'Meta'].includes(e.key)) return;
+    const parts = [];
+    if (activeMods.LCtrl) parts.push('LCtrl');
+    if (activeMods.RCtrl) parts.push('RCtrl');
+    if (activeMods.LAlt) parts.push('LAlt');
+    if (activeMods.RAlt) parts.push('RAlt');
+    if (activeMods.LShift) parts.push('LShift');
+    if (activeMods.RShift) parts.push('RShift');
+    const keyName = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    parts.push(keyName);
+    const combo = parts.join(' + ');
+    const target = shortcuts.find(s => s.id === recordingId);
+    const prev = shortcuts.find(s => !s.soon && s.id !== recordingId && s.key === combo);
+    if (prev) {
+      prev.key = '';
+      showConflict('Reassigned "' + combo + '" from "' + prev.label + '" to "' + target.label + '".');
+    } else {
+      $('scConflict').classList.add('v-hidden');
+    }
+    target.key = combo;
+    recordingId = null;
+    renderShortcuts();
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'AltLeft') activeMods.LAlt = false;
+    if (e.code === 'AltRight') activeMods.RAlt = false;
+    if (e.code === 'ControlLeft') activeMods.LCtrl = false;
+    if (e.code === 'ControlRight') activeMods.RCtrl = false;
+    if (e.code === 'ShiftLeft') activeMods.LShift = false;
+    if (e.code === 'ShiftRight') activeMods.RShift = false;
+  });
+
+  renderShortcuts();
+
+  const state = { nr: true, engine: 'DeepFilterNet3', power: true, muted: false, hear: false };
+
+  function updateStatus() {
+    const off = !state.power || state.muted;
+    $('dockDot').classList.toggle('off', off);
+    $('liveDot').classList.toggle('off', !state.power);
+    $('metricText').textContent = (!state.power || !state.nr ? '~8 MB' : state.engine === 'RNNoise' ? '~18 MB' : '~32 MB') + ' · 48 kHz · 10 ms';
+    $('dockText').textContent = !state.power ? 'Off · Raw mic goes straight through'
+      : state.muted ? 'Muted'
+      : 'On · ' + (state.nr ? state.engine : 'No noise reduction') + (state.hear ? ' · Hearing myself' : '');
+  }
+
+  function bindSwitch(id, fn) {
+    $(id).onclick = () => { const on = $(id).classList.toggle('on'); if (fn) fn(on); };
+  }
+  bindSwitch('swNr', (on) => { state.nr = on; $('engBox').classList.toggle('v-off', !on); updateStatus(); });
+  bindSwitch('swGate', (on) => { $('gateRow').classList.toggle('v-off', !on); });
+  bindSwitch('swRaw');
+  bindSwitch('swStartup');
+  bindSwitch('swStartMin');
+  bindSwitch('swCloseTray');
+
+  $('engRnnoise').onclick = () => { pick($('engRnnoise'), $('engDeep')); state.engine = 'RNNoise'; $('engDesc').textContent = 'Light on CPU, good for most rooms.'; updateStatus(); };
+  $('engDeep').onclick = () => { pick($('engDeep'), $('engRnnoise')); state.engine = 'DeepFilterNet3'; $('engDesc').textContent = 'Cleaner voice, uses more CPU.'; updateStatus(); };
+
+  ['inVol', 'outVol', 'eqVol', 'eqBass', 'eqMid', 'eqTreble', 'mixIn', 'mixVoiceMon', 'mixVoiceVirt', 'mixOutMon', 'mixOutVirt'].forEach(id => {
+    $(id).addEventListener('input', () => { $(id + 'Val').textContent = $(id).value; });
+  });
+  $('gateSlider').addEventListener('input', () => { $('gateVal').textContent = $('gateSlider').value + ' dB'; });
+
+  $('btnPower').onclick = () => { state.power = !state.power; $('btnPower').classList.toggle('on', state.power); updateStatus(); };
+  $('btnMute').onclick = () => { state.muted = !state.muted; $('btnMute').classList.toggle('muted', state.muted); updateStatus(); };
+  $('btnHear').onclick = () => { state.hear = !state.hear; $('btnHear').classList.toggle('on', state.hear); updateStatus(); };
+
+  function setEq(v) { ['eqVol', 'eqBass', 'eqMid', 'eqTreble'].forEach((id, i) => setRange(id, v[i])); }
+  $('preClean').onclick = () => { pick($('preClean'), $('preFlat')); $('presetName').textContent = 'Clean mic'; $('presetSub').textContent = 'Vocal EQ with a soft limiter.'; setEq([100, 50, 79, 50]); };
+  $('preFlat').onclick = () => { pick($('preFlat'), $('preClean')); $('presetName').textContent = 'Flat'; $('presetSub').textContent = 'No EQ. Only noise removal runs.'; setEq([100, 50, 50, 50]); };
+
+  $('btnReset').onclick = () => {
+    setRange('inVol', 80);
+    setRange('outVol', 100);
+    $('gateSlider').value = -50;
+    paint($('gateSlider'));
+    $('gateVal').textContent = '-50 dB';
+    $('preClean').click();
+  };
+
+  const segs = [];
+  for (let i = 0; i < 28; i++) {
+    const s = document.createElement('div');
+    s.className = 'v-meter-seg';
+    $('inputMeter').appendChild(s);
+    segs.push(s);
+  }
+  let tick = 0;
+  setInterval(() => {
+    tick += .32;
+    const n = state.muted ? 0 : Math.max(2, Math.min(26, Math.round(11 + Math.sin(tick) * 6 + Math.sin(tick * 2.7) * 3)));
+    segs.forEach((s, i) => { s.className = 'v-meter-seg' + (i < n ? (i >= 22 ? ' on hi' : ' on') : ''); });
+  }, 110);
+
+  updateStatus();
+  renderView();
+</script>
+</body>
+</html>
