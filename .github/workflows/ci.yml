@@ -33,6 +33,11 @@ jobs:
             "exists=false" >> $env:GITHUB_OUTPUT
             Write-Host "No Cargo.toml yet (Phase 0 docs only) - skipping Rust build."
           }
+          if (Test-Path "apps/voise/Cargo.toml") {
+            "has_bin=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "has_bin=false" >> $env:GITHUB_OUTPUT
+          }
 
       - name: Install Rust toolchain
         if: steps.check_cargo.outputs.exists == 'true'
@@ -58,11 +63,11 @@ jobs:
         run: cargo test --workspace
 
       - name: Build release binary (voise.exe)
-        if: steps.check_cargo.outputs.exists == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: cargo build --release --bin voise
 
       - name: Upload voise.exe artifact
-        if: steps.check_cargo.outputs.exists == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
           name: voise-windows-x64-${{ github.sha }}

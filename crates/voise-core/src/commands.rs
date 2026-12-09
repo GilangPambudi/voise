@@ -1,0 +1,38 @@
+use crate::devices::{DeviceInventory, ModelLoadState, RouteStatus};
+use crate::dsp_params::{DenoiserEngine, EqParams, MixerGains, PresetId};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineCommand {
+    SetInputDevice(Option<String>),
+    SetVirtualOutputDevice(Option<String>),
+    SetMonitorOutputDevice(Option<String>),
+    SetEnginePower(bool),
+    SetMuted(bool),
+    SetPushToTalkActive(bool),
+    SetPushToTalkMode {
+        enabled: bool,
+        release_delay_ms: u32,
+    },
+    SetHearMyself(bool),
+    SetNoiseReductionEnabled(bool),
+    SetDenoiserEngine(DenoiserEngine),
+    SetNoiseGate {
+        enabled: bool,
+        threshold_db: f32,
+    },
+    SetBypassWindowsFx(bool),
+    SetPreset(PresetId),
+    SetEq(EqParams),
+    SetMixerGains(MixerGains),
+    RefreshDevices,
+    Shutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EngineEvent {
+    DevicesUpdated(DeviceInventory),
+    RouteStatusChanged(RouteStatus),
+    DeepFilterLoadState(ModelLoadState),
+    ConnectedAppsChanged(Vec<String>),
+    RawModeFallbackNotice(String),
+}

@@ -6,17 +6,17 @@
 
 - **Project:** Voise (*Voice Without Noise*)
 - **Workspace Root:** `D:\Github\voise`
-- **Git Branch:** `main` (uncommitted initial docs — awaiting Master's review/commit approval)
-- **Current Phase:** **Phase 0 — Documentation Complete / Pre-Environment Setup**
+- **Git Branch:** `main` (`origin` = `https://github.com/GilangPambudi/voise`, public)
+- **Current Phase:** **Phase 1 — Workspace Scaffold & `voise-core` Contract Freeze (ready for CI commit/push)**
 - **Last Updated:** 2026-12-09
-- **Design & CI Sync Note (2026-12-09):** `docs/DESIGN_SYSTEM.md` (v2.0) is now fully synced to Blue `#5B8CFF`/`#2F5FE0`, Pixel V (`docs/mockups/voise-logo.svg`), active `General` tab, and active `Shortcuts` tab (`DEC-014`). Canonical visual reference is `docs/mockups/voise-ui-mockup-v6.html` (preserving `v5` untouched). CI workflow `.github/workflows/ci.yml` (`windows-latest`) is ready (`DEC-015`) so Master's laptop does NOT need Rust or MSVC Build Tools installed locally.
+- **Design & CI Sync Note (2026-12-09):** `docs/DESIGN_SYSTEM.md` (v2.0) is synced to Blue `#5B8CFF`/`#2F5FE0`, Pixel V (`docs/mockups/voise-logo.svg`), active `General` tab, and active `Shortcuts` tab (`DEC-014`). Canonical visual reference is `docs/mockups/voise-ui-mockup-v6.html`. Initial push (`22fdbe0`) passed GitHub Actions run `48328964478`. Stage 1 workspace (`Cargo.toml`, full `crates/voise-core`, and crate stubs for `voise-dsp`, `voise-audio`, `voise-ui`) is written locally and awaiting commit + push to verify all crate versions & unit tests on `windows-latest` CI.
 - **Active Blockers:**
-  1. GitHub remote repository (`GilangPambudi/voise`) not created/pushed yet (awaiting Master's approval; `gh` CLI is `[VERIFIED]` logged in as `GilangPambudi`).
+  1. Stage 1 commit/push needed to verify `voise-core` + workspace crate resolution on GitHub Actions `windows-latest` before releasing Stage 2 parallel workers.
   2. VB-Cable virtual audio driver is NOT installed on this Windows machine yet (`[VERIFIED]` 2026-12-09) — only needed before live hardware testing of `voise.exe` (does NOT block Phase 1–3 coding or CI builds!).
 - **Exact Next Action:**
-  1. Have Master review mockup `v6` (Shortcuts tab) and approve initial commit + GitHub repo creation (`GilangPambudi/voise`).
-  2. Start **Phase 1 (Stage 1)**: scaffold workspace `Cargo.toml` + `crates/voise-core` frozen contracts, push, and verify green on GitHub Actions (`windows-latest`).
-  3. Once `voise-core` is green on CI, launch **Stage 2 Parallel Orchestration** (`voise-dsp`, `voise-audio`, `voise-ui`). Install **VB-Cable** on Master's laptop whenever ready to test the first `voise.exe` CI artifact.
+  1. Commit and push Stage 1 (`Cargo.toml`, `crates/voise-core`, crate stubs, CI `has_bin` guard) with Master's confirmation and watch GitHub Actions `windows-latest` turn green.
+  2. Once CI is green, mark `voise-core` **FROZEN** and launch **Stage 2 Parallel Orchestration** (3 parallel Orca workers: `dsp-worker`, `audio-worker`, `ui-worker`).
+  3. Integrate in `apps/voise` (Stage 3) to produce the first downloadable `voise.exe` CI artifact, then install VB-Cable locally to test live.
 
 ## 2. Locked Decisions Register (Do Not Drift)
 
@@ -50,17 +50,18 @@
 | `wasapi` crate exposes `as_iaudioclient()` for COM `IAudioClient2::SetClientProperties` (`AUDCLNT_STREAMOPTIONS_RAW`) | `[VERIFIED]` | docs.rs search (2026-12-09) — exact crate version pin & compile check pending Phase 1 |
 | `rustc` / `cargo` installed on this laptop | `[VERIFIED: FALSE]` | `rustc --version` absent; NOT required per `DEC-015` (GitHub Actions builds instead) (2026-12-09) |
 | Visual Studio C++ Build Tools (MSVC linker `link.exe`) installed locally | `[VERIFIED: FALSE]` | `vswhere.exe` not found; `C:` has 33.85 GB free, `D:` has 112.6 GB free; NOT required per `DEC-015` (2026-12-09) |
-| GitHub CLI (`gh`) installed & authenticated | `[VERIFIED]` | `gh auth status` -> logged in to `GilangPambudi` (`repo`, `workflow` check pending push) (2026-12-09) |
+| GitHub repo `https://github.com/GilangPambudi/voise` created (public) & initial CI run `48328964478` succeeded | `[VERIFIED]` | `gh repo create` + `gh run view 48328964478` -> `success` (2026-12-09) |
+| Verified crates.io versions & transitive pins: `deep_filter_rt 0.2.0` (`ndarray ^0.17`), `wasapi 0.28.0` (`windows ^0.62.2`, `windows-core ^0.62.2`), `eframe/egui 0.38.0` (`glow`), `rubato 5.1.0`, `nnnoiseless 0.5.2`, `rtrb 0.4.1`, `tray-icon 0.28.0` (`default-features = false`) | `[VERIFIED]` | crates.io API queries (2026-12-09) — Windows MSVC compile check pending Stage 1 CI run |
 | VB-Cable installed on this laptop | `[VERIFIED: FALSE]` | `Win32_SoundDevice` query (2026-12-09) — needed before live `voise.exe` testing |
-| Exact pinned crate versions (`eframe`, `wasapi`, `rubato`, `tray-icon`, `deep_filter_rt`, `nnnoiseless`) compiling cleanly together on Windows x64 MSVC | `[UNVERIFIED]` | Must verify empirically on GitHub Actions `windows-latest` in Phase 1 |
+| Workspace compiling & unit tests passing on GitHub Actions `windows-latest` | `[UNVERIFIED]` | Pending Stage 1 push & CI run |
 
 ## 4. Milestone Progress Board
 
 | Phase | Scope | Status | Verification Evidence |
 | --- | --- | --- | --- |
 | **Phase 0A** | Repo init + Complete Docs (`PRD`, `SRS`, `ARCHITECTURE`, `AUDIO_ENGINE_SPEC`, `DESIGN_SYSTEM` v2.0, `ORCHESTRATION`, `ROADMAP`, `SETUP_WINDOWS`, `AGENTS`, `CHECKPOINT`, Mockups v5/v6, `.github/workflows/ci.yml`) | `[DONE]` | All files written under `D:\Github\voise` (2026-12-09) |
-| **Phase 0B** | Create GitHub repo (`GilangPambudi/voise`) + initial push + install VB-Cable (48 kHz) locally when ready for live testing | `[TODO]` | `gh` CLI authenticated; awaiting Master commit & repo-create approval |
-| **Phase 1** | Cargo workspace scaffold + `voise-core` frozen contracts + green GitHub Actions CI run (`windows-latest`) | `[TODO]` | Pending CI `check/clippy/test` green |
+| **Phase 0B** | Create GitHub repo (`GilangPambudi/voise`) + initial push + verify CI | `[DONE]` | Public repo live; Actions run `48328964478` `success` (2026-12-09); local VB-Cable deferred until `voise.exe` test |
+| **Phase 1** | Cargo workspace scaffold + `voise-core` frozen contracts + crate stubs + green GitHub Actions CI run (`windows-latest`) | `[IN_PROGRESS]` | Code written locally; awaiting commit/push & CI green |
 | **Phase 2** | `voise-dsp`: Dual Denoiser (RNNoise + DeepFilterNet3), Noise Gate, 3-band EQ, Limiter, 2-Bus Mixer, Drift Resampler, WASAPI Raw | `[TODO]` | Pending DSP unit tests + audible A/B test |
 | **Phase 3** | `voise-ui` + `apps/voise`: Native `egui` UI (Dark/Light, Basic/Mixer, Shortcuts tab, Right Panel, Bottom Dock), Bundled Fonts, Global Shortcuts & Push-to-Talk (Raw Input), System Tray, Config Persistence | `[TODO]` | Pending visual match against mockup + RAM check |
 | **Phase 4** | Polish & Stability: Hot-plug recovery, Connected App Detection, Single Instance, Startup Toggle, 4h Soak & RAM/CPU Benchmark (<100 MB) | `[TODO]` | Pending benchmark + soak verification |
@@ -68,11 +69,11 @@
 
 ## 5. Frozen Crate Contracts Status
 
-- `crates/voise-core` — **Not yet scaffolded** (contract defined in `docs/ARCHITECTURE.md` Section 5; must be implemented and compiled FIRST before parallel worker fan-out in Phase 2/3).
-- `crates/voise-dsp` — **Not yet scaffolded**
-- `crates/voise-audio` — **Not yet scaffolded**
-- `crates/voise-ui` — **Not yet scaffolded**
-- `apps/voise` — **Not yet scaffolded**
+- `crates/voise-core` — **Written locally (awaiting Stage 1 CI verification before FROZEN lock)**
+- `crates/voise-dsp` — **Stub scaffolded (deps wired for CI cache warm-up; ready for Stage 2 `dsp-worker`)**
+- `crates/voise-audio` — **Stub scaffolded (deps wired for CI cache warm-up; ready for Stage 2 `audio-worker`)**
+- `crates/voise-ui` — **Stub scaffolded (deps wired for CI cache warm-up; ready for Stage 2 `ui-worker`)**
+- `apps/voise` — **Not yet scaffolded (Stage 3 integration)**
 
 ## 6. Compaction & Resume Checklist
 

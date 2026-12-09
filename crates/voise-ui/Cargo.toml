@@ -1,0 +1,12 @@
+[package]
+name = "voise-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+voise-core.workspace = true
+eframe.workspace = true
+egui.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
