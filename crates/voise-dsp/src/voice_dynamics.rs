@@ -1,4 +1,5 @@
 use std::f32::consts::PI;
+use crate::eq::Biquad;
 use voise_core::{INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE};
 
 const SAMPLE_RATE: f32 = INTERNAL_SAMPLE_RATE as f32;
@@ -6,7 +7,11 @@ const SAMPLE_RATE: f32 = INTERNAL_SAMPLE_RATE as f32;
 const HIGH_PASS_HZ: f32 = 100.0;
 const DENORMAL_GUARD: f32 = 1e-24;
 
-const TARGET_RMS_DB: f32 = -16.0;
+const AIR_SHELF_HZ: f32 = 9000.0;
+const AIR_SHELF_SLOPE: f32 = 0.707;
+const AIR_SHELF_GAIN_DB: f32 = 3.0;
+
+const TARGET_RMS_DB: f32 = -13.0;
 const MAX_GAIN_DB: f32 = 12.0;
 const SPEECH_THRESHOLD_DB: f32 = -45.0;
 const PAUSE_GAIN_CAP_DB: f32 = 4.0;
@@ -15,7 +20,7 @@ const GAIN_ATTACK_MS: f32 = 10.0;
 const GAIN_RISE_MS: f32 = 350.0;
 const PAUSE_DECAY_MS: f32 = 600.0;
 
-const COMP_THRESHOLD_DB: f32 = -20.0;
+const COMP_THRESHOLD_DB: f32 = -17.0;
 const COMP_RATIO: f32 = 2.5;
 const COMP_KNEE_DB: f32 = 6.0;
 const COMP_ATTACK_MS: f32 = 5.0;
@@ -219,21 +224,37 @@ impl SoftKneeCompressor {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct VoiceDynamics {
+    air: Biquad,
     level_gain: LevelGain,
     compressor: SoftKneeCompressor,
 }
 
+impl Default for VoiceDynamics {
+    fn default() -> Self {
+        let mut air = Biquad::default();
+        air.set_high_shelf(AIR_SHELF_HZ, AIR_SHELF_SLOPE, AIR_SHELF_GAIN_DB);
+        Self {
+            air,
+            level_gain: LevelGain::default(),
+            compressor: SoftKneeCompressor::default(),
+        }
+    }
+}
+
 impl VoiceDynamics {
     pub fn reset(&mut self) {
+        self.air.reset();
         self.level_gain.reset();
         self.compressor.reset();
     }
 
     #[inline]
     pub fn process_sample(&mut self, x: f32) -> f32 {
-        let leveled = self.level_gain.process_sample(x);
+        let x = if x.is_finite() { x } else { 0.0 };
+        let shaped = self.air.process_sample(x);
+        let leveled = self.level_gain.process_sample(shaped);
         self.compressor.process_sample(leveled)
     }
 
@@ -370,6 +391,53 @@ mod tests {
         let voice_out: Vec<f32> = voice.iter().map(|&x| hp.process_sample(x)).collect();
         let diff = rms_db(tail(&voice_out)) - rms_db(tail(&voice));
         assert!(diff.abs() < 0.2, "diff {diff}");
+    }
+
+    fn air_gain_db(hz: f32) -> f32 {
+        let mut air = Biquad::default();
+        air.set_high_shelf(AIR_SHELF_HZ, AIR_SHELF_SLOPE, AIR_SHELF_GAIN_DB);
+        let input = sine(-20.0, hz, SECOND);
+        let output: Vec<f32> = input.iter().map(|&x| air.process_sample(x)).collect();
+        rms_db(tail(&output)) - rms_db(tail(&input))
+    }
+
+    #[test]
+    fn air_shelf_lifts_highs_and_leaves_midrange_alone() {
+        let high = air_gain_db(14_000.0);
+        assert!((high - AIR_SHELF_GAIN_DB).abs() < 0.5, "high {high}");
+        let mid = air_gain_db(1000.0);
+        assert!(mid.abs() < 0.2, "mid {mid}");
+    }
+
+    #[test]
+    fn loud_peak_with_boosted_mid_stays_under_limiter_ceiling() {
+        use crate::eq::VocalEq;
+        use voise_core::EqParams;
+
+        let mut eq = VocalEq::new(EqParams::clean_mic());
+        let mut dynamics = VoiceDynamics::default();
+        let limiter = SoftLimiter::default();
+        let ceiling = db_to_linear(-0.5);
+        let peak_db = -6.0_f32;
+        for hz in [300.0_f32, 1800.0, 3000.0] {
+            eq.reset();
+            dynamics.reset();
+            let amp = db_to_linear(peak_db);
+            let mut worst = 0.0_f32;
+            let mut frame = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+            for f in 0..(2 * SECOND / INTERNAL_FRAME_SAMPLES) {
+                for (i, s) in frame.iter_mut().enumerate() {
+                    let n = (f * INTERNAL_FRAME_SAMPLES + i) as f32;
+                    *s = amp * (2.0 * PI * hz * n / SAMPLE_RATE).sin();
+                }
+                eq.process_frame(&mut frame);
+                dynamics.process_frame(&mut frame);
+                for s in frame.iter() {
+                    worst = worst.max(limiter.process_sample(*s).abs());
+                }
+            }
+            assert!(worst <= ceiling + 1e-6, "hz {hz} worst {worst}");
+        }
     }
 
     #[test]

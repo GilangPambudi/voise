@@ -10,7 +10,7 @@ const HIGH_SHELF_SLOPE: f32 = 0.707;
 const DENORMAL_GUARD: f32 = 1e-24;
 
 #[derive(Debug, Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -35,7 +35,7 @@ impl Default for Biquad {
 }
 
 impl Biquad {
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.z1 = 0.0;
         self.z2 = 0.0;
     }
@@ -75,7 +75,7 @@ impl Biquad {
         self.normalize(b0, b1, b2, a0, a1, a2);
     }
 
-    fn set_high_shelf(&mut self, freq_hz: f32, slope: f32, gain_db: f32) {
+    pub(crate) fn set_high_shelf(&mut self, freq_hz: f32, slope: f32, gain_db: f32) {
         let a = 10.0_f32.powf(gain_db / 40.0);
         let w0 = 2.0 * PI * freq_hz / INTERNAL_SAMPLE_RATE as f32;
         let cos_w0 = w0.cos();
@@ -103,7 +103,7 @@ impl Biquad {
     }
 
     #[inline]
-    fn process_sample(&mut self, x: f32) -> f32 {
+    pub(crate) fn process_sample(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
         let mut z1 = self.b1 * x - self.a1 * y + self.z2;
         let mut z2 = self.b2 * x - self.a2 * y;
@@ -229,6 +229,13 @@ mod tests {
         let clean_rms = sine_rms_after_eq(&mut clean, 1800.0);
 
         let boost_db = 20.0 * (clean_rms / flat_rms).log10();
-        assert!(boost_db > 5.5 && boost_db < 8.0);
+        assert!(boost_db > 2.5 && boost_db < 4.5, "boost {boost_db}");
+    }
+
+    #[test]
+    fn slider_extremes_stay_within_six_db() {
+        assert!((EqParams::slider_to_db(0.0) + 6.0).abs() < 1e-6);
+        assert!((EqParams::slider_to_db(100.0) - 6.0).abs() < 1e-6);
+        assert!((EqParams::slider_to_db(80.0) - 3.6).abs() < 1e-5);
     }
 }

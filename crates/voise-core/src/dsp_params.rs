@@ -145,7 +145,7 @@ impl EqParams {
 
     pub fn slider_to_db(slider: f32) -> f32 {
         let slider = clamp_finite(slider, 0.0, 100.0, 50.0);
-        ((slider - 50.0) / 50.0) * 12.0
+        ((slider - 50.0) / 50.0) * 6.0
     }
 
     pub fn bass_db(self) -> f32 {
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(eq.mid, 79.0);
         assert_eq!(eq.treble, 50.0);
         assert!(!eq.is_eq_flat());
-        assert!((eq.mid_db() - 6.96).abs() < 0.01);
+        assert!((eq.mid_db() - 3.48).abs() < 0.01);
         assert!(EqParams::flat().is_eq_flat());
     }
 
