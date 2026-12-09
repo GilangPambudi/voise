@@ -290,8 +290,9 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
 
     two_column_row(
         ui,
+        state,
         14.0,
-        |ui, col_w| {
+        |ui, state, col_w| {
             shortcut_card_frame(&tokens).show(ui, |ui| {
                 let inner_w = (col_w - 28.0).max(160.0);
                 ui.set_width(inner_w);
@@ -304,7 +305,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 }
             });
         },
-        |ui, col_w| {
+        |ui, state, col_w| {
             shortcut_card_frame(&tokens).show(ui, |ui| {
                 let inner_w = (col_w - 28.0).max(160.0);
                 ui.set_width(inner_w);

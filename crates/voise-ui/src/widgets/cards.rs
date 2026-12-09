@@ -25,11 +25,12 @@ pub fn dimmed_group(ui: &mut Ui, enabled: bool, add_contents: impl FnOnce(&mut U
     ui.add_enabled_ui(enabled, add_contents);
 }
 
-pub fn two_column_row(
+pub fn two_column_row<S>(
     ui: &mut Ui,
+    state: &mut S,
     gap: f32,
-    left: impl FnOnce(&mut Ui, f32),
-    right: impl FnOnce(&mut Ui, f32),
+    left: impl FnOnce(&mut Ui, &mut S, f32),
+    right: impl FnOnce(&mut Ui, &mut S, f32),
 ) {
     let total_w = ui.available_width();
     let col_w = ((total_w - gap) * 0.5).max(200.0);
@@ -37,11 +38,11 @@ pub fn two_column_row(
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(vec2(col_w, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(col_w);
-            left(ui, col_w);
+            left(ui, state, col_w);
         });
         ui.allocate_ui_with_layout(vec2(col_w, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(col_w);
-            right(ui, col_w);
+            right(ui, state, col_w);
         });
     });
 }

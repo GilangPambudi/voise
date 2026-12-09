@@ -88,7 +88,7 @@ impl VoiseUiApp {
                 pos2(cursor_x, bar_rect.top() + 12.0),
                 pos2(cursor_x + tab_w, bar_rect.bottom()),
             );
-            let resp = ui.interact(tab_rect, ui.id().with(label), Sense::click());
+            let resp = ui.interact(tab_rect, ui.scope_id().with(label), Sense::click());
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
