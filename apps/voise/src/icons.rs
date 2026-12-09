@@ -30,8 +30,10 @@ mod tests {
     fn pixel_v_rgba_antialiases_rounded_corners() {
         let active = render_pixel_v_rgba(64, TrayIconVisual::Active);
         let has_partial_alpha = active
-            .chunks_exact(4)
-            .any(|px| px[3] > 0 && px[3] < 255);
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .any(|&alpha| alpha > 0 && alpha < 255);
         assert!(has_partial_alpha);
     }
 }
