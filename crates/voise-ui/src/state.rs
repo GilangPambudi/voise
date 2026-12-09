@@ -9,6 +9,9 @@ use voise_core::{
     ModelLoadState, PresetId, RouteStatus, ShortcutAction, ThemeMode, VoiseConfig,
 };
 
+pub const DIAG_SECS: f32 = 10.0;
+const DIAG_TIMEOUT: Duration = Duration::from_secs(25);
+
 #[derive(Debug, Clone)]
 pub enum HostUiSync {
     SetEnginePower(bool),
@@ -68,6 +71,9 @@ pub struct UiState {
     pub df_load_state: ModelLoadState,
     pub connected_apps: Vec<String>,
     pub raw_fallback_notice: Option<String>,
+    pub diag_started: Option<Instant>,
+    pub diag_last_result: Option<(String, Instant)>,
+    pub diag_failed: bool,
     pub muted: bool,
     pub ptt_active: bool,
     pub hear_myself: bool,
@@ -105,6 +111,9 @@ impl UiState {
             df_load_state: ModelLoadState::Unloaded,
             connected_apps: Vec::new(),
             raw_fallback_notice: None,
+            diag_started: None,
+            diag_last_result: None,
+            diag_failed: false,
             muted: false,
             ptt_active: false,
             hear_myself: false,
@@ -132,6 +141,22 @@ impl UiState {
     pub fn content_fade_opacity(&self) -> f32 {
         let elapsed = self.content_anim_start.elapsed().as_secs_f32();
         ease_out_cubic(elapsed / 0.22)
+    }
+
+    pub fn start_diagnostic(&mut self) {
+        self.diag_started = Some(Instant::now());
+        self.diag_last_result = None;
+        self.diag_failed = false;
+        self.send_action(UiOutboundAction::StartDiagnosticCapture);
+    }
+
+    pub fn expire_diagnostic(&mut self) {
+        if let Some(started) = self.diag_started
+            && started.elapsed() >= DIAG_TIMEOUT
+        {
+            self.diag_started = None;
+            self.diag_failed = true;
+        }
     }
 
     pub fn send_action(&self, action: UiOutboundAction) {
@@ -230,7 +255,9 @@ impl UiState {
                     self.raw_fallback_notice = Some(msg);
                 }
                 EngineEvent::DiagnosticFinished(msg) => {
-                    self.raw_fallback_notice = Some(msg);
+                    self.diag_started = None;
+                    self.diag_failed = false;
+                    self.diag_last_result = Some((msg, Instant::now()));
                 }
                 EngineEvent::DenoiserFallback { from, to, .. } => {
                     self.config.denoiser_engine = to;
