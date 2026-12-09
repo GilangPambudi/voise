@@ -110,6 +110,35 @@ impl KeyboardStateMachine {
         }
     }
 
+    fn reset(&mut self) -> Option<HotkeyEvent> {
+        self.modifiers = PressedModifiers::default();
+        self.pressed_keys.clear();
+        if self.ptt_down {
+            self.ptt_down = false;
+            return Some(HotkeyEvent::PttChanged(false));
+        }
+        None
+    }
+
+    fn poll_ptt_release(
+        &mut self,
+        shortcuts: &ShortcutMap,
+        key_down: impl Fn(u16) -> bool,
+    ) -> Option<HotkeyEvent> {
+        if !self.ptt_down {
+            return None;
+        }
+        if let Some(ptt) = shortcuts.ptt_combo() {
+            let vkey = vk_for_keycode(ptt.key)?;
+            if key_down(vkey) {
+                return None;
+            }
+            self.pressed_keys.remove(&ptt.key);
+        }
+        self.ptt_down = false;
+        Some(HotkeyEvent::PttChanged(false))
+    }
+
     fn update_modifier(&mut self, vkey: u16, make_code: u16, is_e0: bool, is_down: bool) -> bool {
         match vkey {
             0x10 => {
@@ -163,6 +192,10 @@ impl KeyboardStateMachine {
             _ => false,
         }
     }
+}
+
+fn vk_for_keycode(key: KeyCode) -> Option<u16> {
+    (0x01u16..=0xFE).find(|&vkey| map_vk_to_keycode(vkey, false) == Some(key))
 }
 
 pub fn map_vk_to_keycode(vkey: u16, is_e0: bool) -> Option<KeyCode> {
@@ -272,10 +305,12 @@ mod imp {
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
         RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_INPUT, WNDCLASSW,
+        HWND_MESSAGE, KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+        TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_INPUT,
+        WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
     use windows_core::PCWSTR;
 
@@ -291,13 +326,75 @@ mod imp {
         static THREAD_CTX: RefCell<Option<ThreadContext>> = const { RefCell::new(None) };
     }
 
+    const PTT_POLL_TIMER_ID: usize = 1;
+    const PTT_POLL_INTERVAL_MS: u32 = 100;
+
+    #[link(name = "wtsapi32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn WTSRegisterSessionNotification(hwnd: *mut c_void, flags: u32) -> i32;
+        fn WTSUnRegisterSessionNotification(hwnd: *mut c_void) -> i32;
+    }
+
+    fn apply_event(hwnd: HWND, ctx: &ThreadContext, ev: HotkeyEvent) {
+        match ev {
+            HotkeyEvent::PttChanged(true) => {
+                unsafe { SetTimer(Some(hwnd), PTT_POLL_TIMER_ID, PTT_POLL_INTERVAL_MS, None) };
+            }
+            HotkeyEvent::PttChanged(false) => {
+                let _ = unsafe { KillTimer(Some(hwnd), PTT_POLL_TIMER_ID) };
+            }
+            HotkeyEvent::Action(_) => {}
+        }
+        let _ = ctx.event_tx.try_send(ev);
+    }
+
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            wnd_proc_inner(hwnd, msg, wparam, lparam)
+        }))
+        .unwrap_or_else(|_| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
+    }
+
+    unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
+            WM_TIMER if wparam.0 == PTT_POLL_TIMER_ID => {
+                THREAD_CTX.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && let Some(ctx) = guard.as_mut()
+                    {
+                        let map = ctx
+                            .shortcuts
+                            .read()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        let ev = ctx.machine.poll_ptt_release(&map, |vkey| {
+                            (unsafe { GetAsyncKeyState(i32::from(vkey)) } as u16 & 0x8000) != 0
+                        });
+                        if let Some(e) = ev {
+                            apply_event(hwnd, ctx, e);
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_WTSSESSION_CHANGE => {
+                if matches!(wparam.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) {
+                    THREAD_CTX.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut()
+                            && let Some(ctx) = guard.as_mut()
+                            && let Some(e) = ctx.machine.reset()
+                        {
+                            apply_event(hwnd, ctx, e);
+                        }
+                    });
+                }
+                LRESULT(0)
+            }
             WM_INPUT => {
                 let hraw = HRAWINPUT(lparam.0 as *mut c_void);
                 let mut buf = [0u64; 12];
@@ -316,7 +413,9 @@ mod imp {
                     if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
                         let kb = unsafe { raw.data.keyboard };
                         THREAD_CTX.with(|cell| {
-                            if let Some(ctx) = cell.borrow_mut().as_mut() {
+                            if let Ok(mut guard) = cell.try_borrow_mut()
+                                && let Some(ctx) = guard.as_mut()
+                            {
                                 let recording = ctx.recording.load(Ordering::Acquire);
                                 let map = ctx
                                     .shortcuts
@@ -331,7 +430,7 @@ mod imp {
                                     &map,
                                 );
                                 if let Some(e) = ev {
-                                    let _ = ctx.event_tx.try_send(e);
+                                    apply_event(hwnd, ctx, e);
                                 }
                                 if let Some(c) = combo {
                                     let _ = ctx.recorded_tx.try_send(c);
@@ -340,13 +439,15 @@ mod imp {
                         });
                     }
                 }
-                LRESULT(0)
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
             WM_CLOSE => {
                 let _ = unsafe { DestroyWindow(hwnd) };
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = unsafe { KillTimer(Some(hwnd), PTT_POLL_TIMER_ID) };
+                unsafe { WTSUnRegisterSessionNotification(hwnd.0) };
                 unsafe { PostQuitMessage(0) };
                 LRESULT(0)
             }
@@ -437,6 +538,10 @@ mod imp {
                         let _ = unsafe { DestroyWindow(hwnd) };
                         let _ = init_tx.send(Err(e.to_string()));
                         return;
+                    }
+
+                    if unsafe { WTSRegisterSessionNotification(hwnd.0, 0) } == 0 {
+                        log::warn!("WTSRegisterSessionNotification failed");
                     }
 
                     hwnd_ref.store(hwnd.0 as isize, Ordering::Release);
@@ -569,6 +674,33 @@ mod tests {
             sm.handle_raw_key(0x51, 0x10, RI_KEY_BREAK_FLAG, false, &map),
             (Some(HotkeyEvent::PttChanged(false)), None)
         );
+    }
+
+    #[test]
+    fn reset_releases_held_ptt_and_clears_modifiers() {
+        let mut map = ShortcutMap::default();
+        map.set_binding(ShortcutAction::PushToTalk, KeyCombo::single(KeyCode::Q));
+        let mut sm = KeyboardStateMachine::new();
+        let _ = sm.handle_raw_key(0x51, 0x10, 0, false, &map);
+        let _ = sm.handle_raw_key(0x12, 0x38, 0, false, &map);
+        assert!(sm.modifiers.l_alt);
+        assert_eq!(sm.reset(), Some(HotkeyEvent::PttChanged(false)));
+        assert_eq!(sm.reset(), None);
+        assert!(!sm.modifiers.l_alt);
+    }
+
+    #[test]
+    fn poll_releases_ptt_when_key_is_up() {
+        let mut map = ShortcutMap::default();
+        map.set_binding(ShortcutAction::PushToTalk, KeyCombo::single(KeyCode::Q));
+        let mut sm = KeyboardStateMachine::new();
+        let _ = sm.handle_raw_key(0x51, 0x10, 0, false, &map);
+        assert_eq!(sm.poll_ptt_release(&map, |_| true), None);
+        assert_eq!(
+            sm.poll_ptt_release(&map, |_| false),
+            Some(HotkeyEvent::PttChanged(false))
+        );
+        assert_eq!(sm.poll_ptt_release(&map, |_| false), None);
     }
 
     #[test]

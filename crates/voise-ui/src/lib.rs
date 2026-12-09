@@ -19,6 +19,7 @@ use egui::{
     Stroke, Ui, pos2, vec2,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use voise_core::{AtomicTelemetry, EngineCommand, EngineEvent, KeyCombo, VoiseConfig};
 
@@ -26,6 +27,7 @@ pub struct VoiseUiApp {
     state: UiState,
     host_sync_rx: Option<Receiver<HostUiSync>>,
     force_quit: bool,
+    visibility: Option<Arc<AtomicBool>>,
 }
 
 impl VoiseUiApp {
@@ -51,7 +53,13 @@ impl VoiseUiApp {
             ),
             host_sync_rx: None,
             force_quit: false,
+            visibility: None,
         }
+    }
+
+    pub fn with_visibility_flag(mut self, visible: Arc<AtomicBool>) -> Self {
+        self.visibility = Some(visible);
+        self
     }
 
     pub fn with_host_sync(mut self, host_sync_rx: Receiver<HostUiSync>) -> Self {
@@ -216,7 +224,11 @@ impl eframe::App for VoiseUiApp {
         }
 
         let minimized = ui.input(|i| i.viewport().minimized).unwrap_or(false);
-        if !minimized {
+        let hidden = self
+            .visibility
+            .as_ref()
+            .is_some_and(|flag| !flag.load(Ordering::Acquire));
+        if !minimized && !hidden {
             ui.request_repaint_after(Duration::from_millis(33));
         }
 

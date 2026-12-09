@@ -12,6 +12,13 @@ pub fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
         .collect();
     let value_name: Vec<u16> = "Voise\0".encode_utf16().collect();
 
+    let command = if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Some(format!("\"{}\" --minimized\0", exe.display()))
+    } else {
+        None
+    };
+
     let mut hkey = HKEY::default();
     let open_err = unsafe {
         RegCreateKeyExW(
@@ -30,9 +37,7 @@ pub fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
         return Err(format!("RegCreateKeyExW failed: {}", open_err.0));
     }
 
-    let result = if enabled {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let command = format!("\"{}\" --minimized\0", exe.display());
+    let result = if let Some(command) = command {
         let mut bytes = Vec::with_capacity(command.len() * 2);
         for unit in command.encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());

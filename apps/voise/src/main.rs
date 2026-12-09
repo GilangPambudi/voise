@@ -10,14 +10,17 @@ mod tray;
 use crossbeam_channel::{Receiver, Sender, select, tick};
 use directories::ProjectDirs;
 use hotkeys::{HotkeyEvent, HotkeyListener};
-use log::{LevelFilter, info, warn};
+use log::{LevelFilter, error, info, warn};
 use simplelog::{Config as LogConfig, WriteLogger};
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const QUIT_UI_GRACE: Duration = Duration::from_secs(2);
+const QUIT_WATCHDOG: Duration = Duration::from_secs(5);
 use tray::{
     MENU_ID_ENGINE_DF3, MENU_ID_ENGINE_RNNOISE, MENU_ID_MUTE, MENU_ID_NOISE_REDUCTION,
     MENU_ID_QUIT, MENU_ID_SHOW_HIDE, TrayHandle, TrayVisualState,
@@ -44,6 +47,30 @@ const BUNDLED_FONTS: BundledFonts = BundledFonts {
 };
 
 #[cfg(target_os = "windows")]
+fn find_main_window() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows_core::PCWSTR;
+
+    let class: Vec<u16> = "Window Class\0".encode_utf16().collect();
+    let title: Vec<u16> = "Voise\0".encode_utf16().collect();
+    let hwnd = unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }.ok()?;
+    (!hwnd.is_invalid()).then_some(hwnd)
+}
+
+#[cfg(target_os = "windows")]
+fn main_window_visible() -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+    let hwnd = find_main_window()?;
+    Some(unsafe { IsWindowVisible(hwnd) }.as_bool())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn main_window_visible() -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "windows")]
 struct SingleInstanceGuard {
     handle: windows::Win32::Foundation::HANDLE,
 }
@@ -54,7 +81,7 @@ impl SingleInstanceGuard {
         use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
         use windows::Win32::System::Threading::CreateMutexW;
         use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowW, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+            SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
         };
         use windows_core::PCWSTR;
 
@@ -62,10 +89,7 @@ impl SingleInstanceGuard {
         let handle = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) }.ok()?;
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             let _ = unsafe { CloseHandle(handle) };
-            let title: Vec<u16> = "Voise\0".encode_utf16().collect();
-            if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) }
-                && !hwnd.is_invalid()
-            {
+            if let Some(hwnd) = find_main_window() {
                 let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
                 let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
                 let _ = unsafe { SetForegroundWindow(hwnd) };
@@ -181,14 +205,73 @@ fn init_logging() {
         .truncate(truncate)
         .open(&log_path);
     if let Ok(f) = file {
-        let _ = WriteLogger::init(LevelFilter::Info, LogConfig::default(), f);
+        let inner = WriteLogger::new(LevelFilter::Info, LogConfig::default(), f);
+        let logger = QuietDependencyLogger { inner };
+        if log::set_boxed_logger(Box::new(logger)).is_ok() {
+            log::set_max_level(LevelFilter::Info);
+        }
     }
+}
+
+struct QuietDependencyLogger {
+    inner: Box<WriteLogger<fs::File>>,
+}
+
+impl QuietDependencyLogger {
+    fn is_noisy_target(target: &str) -> bool {
+        target.starts_with("deep_filter")
+            || target.starts_with("df::")
+            || target == "df"
+            || target.starts_with("tract")
+    }
+}
+
+impl log::Log for QuietDependencyLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        if Self::is_noisy_target(metadata.target()) && metadata.level() > log::Level::Error {
+            return false;
+        }
+        self.inner.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            self.inner.log(record);
+        }
+    }
+
+    fn flush(&self) {
+        self.inner.flush();
+    }
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let message = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_owned()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_owned()
+        };
+        error!("panic in thread '{name}' at {location}: {message}");
+        log::logger().flush();
+        previous(info);
+    }));
 }
 
 struct CoordinatorArgs {
     config: VoiseConfig,
     config_path: Option<PathBuf>,
     window_visible: bool,
+    ui_visible: Arc<AtomicBool>,
     telemetry: Arc<AtomicTelemetry>,
     shared_shortcuts: Arc<RwLock<voise_core::ShortcutMap>>,
     recording_shortcut: Arc<AtomicBool>,
@@ -245,8 +328,17 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                 }
             };
 
+            let ui_visible = args.ui_visible;
+            let mut quit_requested_at: Option<Instant> = None;
+            let mut force_exit = false;
+            let mut visibility_mismatch: u8 = 0;
+
             let show_window = |visible: &mut bool| {
+                if !*visible {
+                    send_audio(EngineCommand::RefreshDevices);
+                }
                 *visible = true;
+                ui_visible.store(true, Ordering::Release);
                 egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 egui_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -255,11 +347,22 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
 
             let hide_window = |visible: &mut bool| {
                 *visible = false;
+                ui_visible.store(false, Ordering::Release);
                 egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 memory::trim_allocator();
             };
 
-            let request_quit = |sync_tx: &Sender<HostUiSync>| {
+            let request_quit = |sync_tx: &Sender<HostUiSync>, at: &mut Option<Instant>| {
+                if at.is_none() {
+                    *at = Some(Instant::now());
+                    thread::Builder::new()
+                        .name("voise-quit-watchdog".to_owned())
+                        .spawn(|| {
+                            thread::sleep(QUIT_WATCHDOG);
+                            std::process::exit(0);
+                        })
+                        .ok();
+                }
                 let _ = sync_tx.try_send(HostUiSync::ForceQuit);
                 egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 egui_ctx.request_repaint();
@@ -280,6 +383,26 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                             }
                         }
                         args.telemetry.set_working_set_mb(memory::working_set_mb());
+                        match main_window_visible() {
+                            Some(actual) if actual != window_visible => visibility_mismatch += 1,
+                            _ => visibility_mismatch = 0,
+                        }
+                        if visibility_mismatch >= 2 {
+                            visibility_mismatch = 0;
+                            let actual = !window_visible;
+                            if actual {
+                                send_audio(EngineCommand::RefreshDevices);
+                            }
+                            window_visible = actual;
+                            ui_visible.store(actual, Ordering::Release);
+                            egui_ctx.request_repaint();
+                        }
+                        if let Some(at) = quit_requested_at
+                            && at.elapsed() >= QUIT_UI_GRACE
+                        {
+                            force_exit = true;
+                            break;
+                        }
                     }
                     recv(args.outbound_rx) -> msg => {
                         let Ok(action) = msg else {
@@ -316,7 +439,17 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 send_audio(cmd);
                             }
                             UiOutboundAction::SaveConfig(next_cfg) => {
+                                let ptt_changed = config.shortcuts.ptt_combo()
+                                    != next_cfg.shortcuts.ptt_combo()
+                                    || config.shortcuts.ptt_release_delay_ms
+                                        != next_cfg.shortcuts.ptt_release_delay_ms;
                                 config = next_cfg;
+                                if ptt_changed {
+                                    send_audio(EngineCommand::SetPushToTalkMode {
+                                        enabled: config.shortcuts.ptt_combo().is_some(),
+                                        release_delay_ms: config.shortcuts.ptt_release_delay_ms,
+                                    });
+                                }
                                 if let Ok(mut guard) = args.shared_shortcuts.write() {
                                     *guard = config.shortcuts.clone();
                                 }
@@ -337,7 +470,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 hide_window(&mut window_visible);
                             }
                             UiOutboundAction::RequestQuit => {
-                                request_quit(&args.host_sync_tx);
+                                request_quit(&args.host_sync_tx, &mut quit_requested_at);
                             }
                             UiOutboundAction::RefreshStats => {
                                 memory::trim_allocator();
@@ -577,7 +710,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 }
                             }
                             MENU_ID_QUIT => {
-                                request_quit(&args.host_sync_tx);
+                                request_quit(&args.host_sync_tx, &mut quit_requested_at);
                             }
                             _ => {}
                         }
@@ -588,6 +721,9 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
             drop(tray);
             if let Some(engine) = audio {
                 engine.shutdown();
+            }
+            if force_exit {
+                std::process::exit(0);
             }
         })
         .expect("spawn coordinator thread")
@@ -603,6 +739,7 @@ fn main() -> eframe::Result {
     };
 
     init_logging();
+    install_panic_hook();
     info!("starting Voise");
 
     let config_path = VoiseConfig::default_config_path();
@@ -636,12 +773,20 @@ fn main() -> eframe::Result {
         Arc::clone(&telemetry),
         engine_event_tx,
     ) {
-        Ok(handle) => Some(handle),
+        Ok(handle) => {
+            handle.send(EngineCommand::SetPushToTalkMode {
+                enabled: initial_config.shortcuts.ptt_combo().is_some(),
+                release_delay_ms: initial_config.shortcuts.ptt_release_delay_ms,
+            });
+            Some(handle)
+        }
         Err(err) => {
             warn!("audio engine failed to start: {err}");
             None
         }
     };
+
+    let ui_visible = Arc::new(AtomicBool::new(!start_hidden));
 
     let _hotkeys = match HotkeyListener::start(
         Arc::clone(&shared_shortcuts),
@@ -693,6 +838,7 @@ fn main() -> eframe::Result {
                 config: initial_config.clone(),
                 config_path,
                 window_visible: !start_hidden,
+                ui_visible: Arc::clone(&ui_visible),
                 telemetry: Arc::clone(&telemetry),
                 shared_shortcuts: Arc::clone(&shared_shortcuts),
                 recording_shortcut: Arc::clone(&recording_shortcut),
@@ -718,6 +864,7 @@ fn main() -> eframe::Result {
                     recorded_combo_rx,
                     Some(BUNDLED_FONTS),
                 )
+                .with_visibility_flag(ui_visible)
                 .with_host_sync(host_sync_rx),
             ))
         }),
