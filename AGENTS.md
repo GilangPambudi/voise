@@ -43,9 +43,10 @@ This file governs **every AI agent, coordinator, orchestrator, and worker** touc
 
 1. **No Code Comments:** Do NOT write code comments, docblocks, or test comments in `.rs` or `.html`/`.js`/`.css` files (including inside subagents/workers). Explain changes to Master in chat or in `CHECKPOINT.md` after completing work.
 2. **Use Built-In File Tools:** Always use built-in file editing/writing tools (`write_file`, `edit_file`) — never shell/Python scripts to mutate source or doc files without Master's explicit approval.
-3. **Never Build Locally Unasked (CI-First Workflow — `DEC-015`):** Master's Windows laptop intentionally does NOT have Rust/MSVC installed. Verification (`cargo check`, `cargo clippy`, `cargo test`) and release builds (`voise.exe` artifact) run on **GitHub Actions (`windows-latest`)** via `.github/workflows/ci.yml`. If running on a machine where `cargo` IS installed, verify with `cargo check` / `clippy` / `test` and never run local `cargo build` unless Master explicitly asks.
-4. **Git Discipline:**
-   - Never run `git commit` without Master confirming the commit message (following `claude-config` commit skill).
+3. **Local Lint Gate (`DEC-015a`):** Before every push run `powershell -File scripts/lint.ps1` (add `-Test` when tests changed). It sets `RUSTUP_HOME`/`CARGO_HOME`, puts portable MinGW-w64 (WinLibs, `D:\Rust\mingw\bin`, provides `dlltool.exe` + `as.exe` needed by `windows-sys` raw-dylib; Rust's bundled `self-contained` dlltool lacks `as`) on `PATH`, and runs clippy `-D warnings` at BelowNormal priority. Only push when it exits 0.
+4. **Never Build Locally Unasked (CI-First Workflow — `DEC-015`):** The laptop has only the GNU lint toolchain (no MSVC). Release builds (`voise.exe` artifact) run on **GitHub Actions (`windows-latest`)** via `.github/workflows/ci.yml`; never run local `cargo build` unless Master explicitly asks. Cargo runs with default (full) parallelism at BelowNormal priority. Tell Master in one line whenever a local cargo run starts, since it uses the whole CPU.
+5. **Git Discipline:**
+   - Voise only (Master, 2026-12-10): commit and push directly without asking for confirmation. Write the message to a file and use `git commit -F`.
    - Never add `Co-Authored-By` or AI trailers to commit messages.
    - Always check `git status -sb` before and after edits.
-5. **Mandatory Checkpoint Update:** After finishing any milestone, contract change, or debugging discovery, update `CHECKPOINT.md` before finishing your turn.
+6. **Mandatory Checkpoint Update:** After finishing any milestone, contract change, or debugging discovery, update `CHECKPOINT.md` before finishing your turn.
