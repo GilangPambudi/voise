@@ -1,5 +1,7 @@
 use crate::error::AudioError;
-use crate::windows::{ComGuard, MmcssGuard, STREAM_WATCHDOG_MS, StreamKind};
+use crate::windows::{
+    ComGuard, MmcssGuard, STREAM_INIT_TIMEOUT, STREAM_WATCHDOG_MS, StreamKind, WAIT_ERROR_SLEEP,
+};
 use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +23,10 @@ impl RenderStream {
             let _ = handle.join();
         }
     }
+
+    pub fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 
 impl Drop for RenderStream {
@@ -29,6 +35,22 @@ impl Drop for RenderStream {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+const RENDER_CUSHION_MS: usize = 30;
+
+pub fn render_cushion_samples(rate: usize, channels: usize) -> usize {
+    (rate * RENDER_CUSHION_MS / 1000).max(1) * channels.max(1)
+}
+
+pub fn next_primed(primed: bool, queued_samples: usize, target_samples: usize, underrun: bool) -> bool {
+    if underrun {
+        false
+    } else if primed {
+        true
+    } else {
+        queued_samples >= target_samples
     }
 }
 
@@ -139,7 +161,7 @@ pub fn start_render(
             let rate = sample_rate as usize;
             let fade_frames = ((rate * 2) / 1000).max(1);
             let fade_in_frames = ((rate * 5) / 1000).max(1);
-            let target_samples = (rate / 50).max(1) * ch;
+            let target_samples = render_cushion_samples(rate, ch);
             let high_samples = ((rate * 150) / 1000).max(1) * ch;
             let mut last_frame = vec![0.0_f32; ch];
             let mut primed = false;
@@ -153,6 +175,7 @@ pub fn start_render(
                         let _ = error_tx.try_send(kind);
                         break;
                     }
+                    thread::sleep(WAIT_ERROR_SLEEP);
                     continue;
                 }
                 last_event = Instant::now();
@@ -169,6 +192,7 @@ pub fn start_render(
                 };
                 let available_frames = buffer_size.saturating_sub(padding);
                 if available_frames == 0 {
+                    thread::sleep(WAIT_ERROR_SLEEP);
                     continue;
                 }
 
@@ -186,7 +210,7 @@ pub fn start_render(
                     std::slice::from_raw_parts_mut(data_ptr as *mut f32, needed_samples)
                 };
 
-                if !primed && consumer.slots() >= target_samples {
+                if !primed && next_primed(primed, consumer.slots(), target_samples, false) {
                     primed = true;
                     fade_in_pos = 0;
                 }
@@ -236,6 +260,7 @@ pub fn start_render(
 
                     if read_samples < needed_samples {
                         telemetry.inc_xruns();
+                        primed = next_primed(primed, 0, target_samples, true);
                         fade_in_pos = 0;
                         let missing_frames = (needed_samples - read_samples) / ch;
                         let fade_count = missing_frames.min(fade_frames);
@@ -263,7 +288,7 @@ pub fn start_render(
             let _ = client.stop_stream();
         })?;
 
-    match init_rx.recv() {
+    match init_rx.recv_timeout(STREAM_INIT_TIMEOUT) {
         Ok(Ok((sample_rate, channels))) => Ok((
             RenderStream {
                 stop,
@@ -276,11 +301,44 @@ pub fn start_render(
             let _ = handle.join();
             Err(err)
         }
-        Err(_) => {
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+            stop.store(true, Ordering::Release);
+            Err(AudioError::StreamInit(
+                "render initialization timed out".to_string(),
+            ))
+        }
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
             let _ = handle.join();
             Err(AudioError::StreamInit(
                 "render thread exited before initialization".to_string(),
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cushion_is_thirty_milliseconds_of_interleaved_samples() {
+        assert_eq!(render_cushion_samples(48_000, 2), 2880);
+        assert_eq!(render_cushion_samples(44_100, 1), 1323);
+    }
+
+    #[test]
+    fn underrun_drops_priming_until_the_cushion_is_rebuilt() {
+        let target = render_cushion_samples(48_000, 2);
+        assert!(!next_primed(false, target - 1, target, false));
+        assert!(next_primed(false, target, target, false));
+        assert!(next_primed(true, 0, target, false));
+        assert!(!next_primed(true, target, target, true));
+        let mut primed = true;
+        primed = next_primed(primed, 0, target, true);
+        assert!(!primed);
+        primed = next_primed(primed, 480 * 2, target, false);
+        assert!(!primed);
+        primed = next_primed(primed, target, target, false);
+        assert!(primed);
     }
 }

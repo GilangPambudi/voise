@@ -1,5 +1,8 @@
 use crate::error::AudioError;
-use crate::windows::{ComGuard, MmcssGuard, STREAM_WATCHDOG_MS, StreamKind};
+use crate::windows::{
+    ComGuard, MAX_PACKETS_PER_WAKE, MmcssGuard, STREAM_INIT_TIMEOUT, STREAM_WATCHDOG_MS,
+    StreamKind, WAIT_ERROR_SLEEP,
+};
 use crossbeam_channel::Sender;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -27,6 +30,10 @@ impl CaptureStream {
             let _ = handle.join();
         }
     }
+
+    pub fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 
 impl Drop for CaptureStream {
@@ -41,6 +48,17 @@ impl Drop for CaptureStream {
 pub fn start_capture(
     device_id: &str,
     bypass_windows_fx: bool,
+    producer: rtrb::Producer<f32>,
+    event_tx: Sender<EngineEvent>,
+    error_tx: Sender<StreamKind>,
+) -> Result<(CaptureStream, u32, u16), AudioError> {
+    start_capture_with(device_id, bypass_windows_fx, true, producer, event_tx, error_tx)
+}
+
+pub fn start_capture_with(
+    device_id: &str,
+    bypass_windows_fx: bool,
+    realtime: bool,
     mut producer: rtrb::Producer<f32>,
     event_tx: Sender<EngineEvent>,
     error_tx: Sender<StreamKind>,
@@ -54,7 +72,11 @@ pub fn start_capture(
         .name("voise-capture".to_string())
         .spawn(move || {
             let _com = ComGuard::new_mta();
-            let _mmcss = MmcssGuard::pro_audio();
+            let _mmcss = if realtime {
+                MmcssGuard::pro_audio()
+            } else {
+                MmcssGuard::audio_normal()
+            };
 
             let init_result = (|| -> Result<_, AudioError> {
                 let enumerator =
@@ -146,15 +168,17 @@ pub fn start_capture(
                 if event_handle.wait_for_event(200).is_err() {
                     if last_event.elapsed().as_millis() > STREAM_WATCHDOG_MS {
                         let _ = error_tx.try_send(StreamKind::Capture);
+                        let _ = client.stop_stream();
                         return;
                     }
+                    thread::sleep(WAIT_ERROR_SLEEP);
                     continue;
                 }
                 last_event = Instant::now();
                 if stop_flag.load(Ordering::Acquire) {
                     break;
                 }
-                loop {
+                for _ in 0..MAX_PACKETS_PER_WAKE {
                     let packet_frames = match unsafe { capture_com.GetNextPacketSize() } {
                         Ok(n) => n,
                         Err(_) => {
@@ -220,7 +244,7 @@ pub fn start_capture(
             let _ = client.stop_stream();
         })?;
 
-    match init_rx.recv() {
+    match init_rx.recv_timeout(STREAM_INIT_TIMEOUT) {
         Ok(Ok((sample_rate, channels))) => Ok((
             CaptureStream {
                 stop,
@@ -233,7 +257,13 @@ pub fn start_capture(
             let _ = handle.join();
             Err(err)
         }
-        Err(_) => {
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+            stop.store(true, Ordering::Release);
+            Err(AudioError::StreamInit(
+                "capture initialization timed out".to_string(),
+            ))
+        }
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
             let _ = handle.join();
             Err(AudioError::StreamInit(
                 "capture thread exited before initialization".to_string(),

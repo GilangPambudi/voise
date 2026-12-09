@@ -10,7 +10,8 @@ use wasapi::{Device, DeviceEnumerator, Direction};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+    AVRT_PRIORITY_NORMAL, AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+    AvSetMmThreadPriority,
 };
 use windows_core::w;
 
@@ -22,6 +23,9 @@ pub enum StreamKind {
 }
 
 pub const STREAM_WATCHDOG_MS: u128 = 1000;
+pub const WAIT_ERROR_SLEEP: std::time::Duration = std::time::Duration::from_millis(5);
+pub const MAX_PACKETS_PER_WAKE: usize = 64;
+pub const STREAM_INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub struct ComGuard {
     initialized: bool,
@@ -54,6 +58,18 @@ impl MmcssGuard {
         let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) };
         match handle {
             Ok(h) if !h.is_invalid() => Self { handle: Some(h) },
+            _ => Self { handle: None },
+        }
+    }
+
+    pub fn audio_normal() -> Self {
+        let mut task_index = 0u32;
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Audio"), &mut task_index) };
+        match handle {
+            Ok(h) if !h.is_invalid() => {
+                let _ = unsafe { AvSetMmThreadPriority(h, AVRT_PRIORITY_NORMAL) };
+                Self { handle: Some(h) }
+            }
             _ => Self { handle: None },
         }
     }

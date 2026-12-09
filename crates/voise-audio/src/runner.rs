@@ -207,7 +207,7 @@ impl Drop for AudioEngineHandle {
 mod windows_runner {
     use super::*;
     use crate::diagnostic::{DiagnosticSession, StreamInfo};
-    use crate::windows::capture::{CaptureStream, start_capture};
+    use crate::windows::capture::{CaptureStream, start_capture, start_capture_with};
     use crate::windows::hotplug::HotplugWatcher;
     use crate::windows::render::{RenderStream, start_render};
     use crate::windows::sessions::SessionWatcher;
@@ -220,12 +220,16 @@ mod windows_runner {
 
     const RINGBUF_CAPACITY: usize = 4800 * 4;
     const MAX_CAPTURE_FRAMES: usize = 2400;
-    const TARGET_RENDER_FILL_FRAMES: f64 = 960.0;
+    const TARGET_RENDER_FILL_FRAMES: f64 = 1440.0;
     const MAX_FRAMES_PER_ITER: usize = 8;
     const MAX_FIFO_SAMPLES: usize = INTERNAL_FRAME_SAMPLES * 10;
     const KEEP_FIFO_SAMPLES: usize = INTERNAL_FRAME_SAMPLES * 3;
-    const RETRY_FAST: Duration = Duration::from_millis(900);
+    const RETRY_FAST: Duration = Duration::from_secs(1);
     const RETRY_SLOW: Duration = Duration::from_secs(3);
+    const MAX_FLAP_SHIFT: u32 = 4;
+    const STABLE_STREAM: Duration = Duration::from_secs(10);
+    const STARVE_LIMIT: Duration = Duration::from_millis(50);
+    const STARVE_SLEEP: Duration = Duration::from_millis(5);
     const FAST_ATTEMPTS: u32 = 5;
     const AUDIO_STALL: Duration = Duration::from_secs(2);
     const LOOP_GAP: Duration = Duration::from_secs(5);
@@ -321,7 +325,7 @@ mod windows_runner {
                 let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
                 let (ref_event_tx, _ref_event_rx) = crossbeam_channel::bounded::<EngineEvent>(4);
                 let (ref_err_tx, _ref_err_rx) = crossbeam_channel::bounded::<StreamKind>(4);
-                match start_capture(&dev.id, false, prod, ref_event_tx, ref_err_tx) {
+                match start_capture_with(&dev.id, false, false, prod, ref_event_tx, ref_err_tx) {
                     Ok((stream, rate, ch)) => {
                         reference_info = Some(StreamInfo::new(
                             "voicemod reference capture (diag_ref_voicemod.wav)",
@@ -508,7 +512,7 @@ mod windows_runner {
                         ));
                         match voise_dsp::load_deep_filter_model() {
                             Ok(model) => {
-                                let _ = df_tx.send(model);
+                                let _ = df_tx.try_send(model);
                                 let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
                                     ModelLoadState::Ready,
                                 ));
@@ -536,7 +540,7 @@ mod windows_runner {
             .name("voise-dsp".to_string())
             .spawn(move || {
                 let _com = ComGuard::new_mta();
-                let _mmcss = MmcssGuard::pro_audio();
+                let _mmcss = MmcssGuard::audio_normal();
 
                 let mut persist = Persist {
                     engine: config.denoiser_engine,
@@ -563,6 +567,8 @@ mod windows_runner {
                         let mut status_delivered = false;
                         let mut needs_rebuild = true;
                         let mut failed_attempts: u32 = 0;
+                        let mut flap: u32 = 0;
+                        let mut busy_since = Instant::now();
                         let mut monitor_resolvable = false;
                         let mut last_reconnect_attempt = Instant::now() - Duration::from_secs(5);
                         let mut last_audio = Instant::now();
@@ -591,18 +597,21 @@ mod windows_runner {
                                         frame_fifo.clear();
                                         needs_rebuild = true;
                                         failed_attempts = 0;
+                                        flap = 0;
                                     }
                                     EngineCommand::SetVirtualOutputDevice(id) => {
                                         persist.config.virtual_device_id = id;
                                         virtual_render = None;
                                         needs_rebuild = true;
                                         failed_attempts = 0;
+                                        flap = 0;
                                     }
                                     EngineCommand::SetMonitorOutputDevice(id) => {
                                         persist.config.monitor_device_id = id;
                                         monitor_render = None;
                                         needs_rebuild = true;
                                         failed_attempts = 0;
+                                        flap = 0;
                                     }
                                     EngineCommand::SetBypassWindowsFx(bypass) => {
                                         if persist.config.bypass_windows_fx != bypass {
@@ -717,6 +726,7 @@ mod windows_runner {
                                 needs_rebuild = true;
                             }
 
+                            let mut stream_failed = false;
                             while let Ok(kind) = stream_err_rx.try_recv() {
                                 match kind {
                                     StreamKind::Capture => {
@@ -726,8 +736,35 @@ mod windows_runner {
                                     StreamKind::Virtual => virtual_render = None,
                                     StreamKind::Monitor => monitor_render = None,
                                 }
+                                stream_failed = true;
+                            }
+                            if capture.as_ref().is_some_and(|c| c._stream.is_finished()) {
+                                capture = None;
+                                frame_fifo.clear();
+                                stream_failed = true;
+                            }
+                            if virtual_render
+                                .as_ref()
+                                .is_some_and(|r| r._stream.is_finished())
+                            {
+                                virtual_render = None;
+                                stream_failed = true;
+                            }
+                            if monitor_render
+                                .as_ref()
+                                .is_some_and(|r| r._stream.is_finished())
+                            {
+                                monitor_render = None;
+                                stream_failed = true;
+                            }
+                            if stream_failed {
                                 needs_rebuild = true;
                                 failed_attempts = 0;
+                                flap = if last_reconnect_attempt.elapsed() < STABLE_STREAM {
+                                    (flap + 1).min(MAX_FLAP_SHIFT)
+                                } else {
+                                    0
+                                };
                             }
 
                             let now = Instant::now();
@@ -742,18 +779,24 @@ mod windows_runner {
                                 needs_rebuild = true;
                                 failed_attempts = 0;
                                 last_audio = now;
+                                flap = if last_reconnect_attempt.elapsed() < STABLE_STREAM {
+                                    (flap + 1).min(MAX_FLAP_SHIFT)
+                                } else {
+                                    0
+                                };
                             }
                             last_tick = now;
 
                             let monitor_retry = persist.hear_myself
                                 && monitor_resolvable
                                 && monitor_render.is_none();
-                            let retry_interval = if needs_rebuild || failed_attempts <= FAST_ATTEMPTS
-                            {
+                            let retry_base = if needs_rebuild || failed_attempts <= FAST_ATTEMPTS {
                                 RETRY_FAST
                             } else {
                                 RETRY_SLOW
                             };
+                            let retry_interval =
+                                (retry_base * (1u32 << flap)).min(Duration::from_secs(16));
 
                             if (needs_rebuild
                                 || capture.is_none()
@@ -1015,11 +1058,15 @@ mod windows_runner {
                                 finish_diagnostic(done, header, &event_tx);
                             }
 
-                            if backlog {
-                                thread::yield_now();
-                            } else if !processed_any {
-                                thread::sleep(Duration::from_millis(2));
+                            if backlog && busy_since.elapsed() < STARVE_LIMIT {
+                                continue;
                             }
+                            thread::sleep(if backlog {
+                                STARVE_SLEEP
+                            } else {
+                                Duration::from_millis(2)
+                            });
+                            busy_since = Instant::now();
                         }
                     }));
 

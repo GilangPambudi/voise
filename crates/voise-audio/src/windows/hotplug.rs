@@ -61,6 +61,7 @@ impl IMMNotificationClient_Impl for NotificationClient_Impl {
 const DEBOUNCE_QUIET_MS: u64 = 300;
 const DEBOUNCE_MAX: Duration = Duration::from_secs(2);
 const RETRY_REGISTER_MS: u64 = 2000;
+const MIN_NOTIFY_GAP_MS: u64 = 1000;
 
 fn try_register(dirty: &Arc<AtomicBool>) -> Option<(IMMDeviceEnumerator, IMMNotificationClient)> {
     let enumerator: IMMDeviceEnumerator =
@@ -124,6 +125,7 @@ impl HotplugWatcher {
                         }
                         if !stop_flag.load(Ordering::Acquire) {
                             let _ = notify_tx.try_send(());
+                            sleep_unless_stopped(&stop_flag, MIN_NOTIFY_GAP_MS);
                         }
                     } else {
                         thread::sleep(Duration::from_millis(100));
