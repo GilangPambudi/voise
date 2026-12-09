@@ -50,3 +50,4 @@ This file governs **every AI agent, coordinator, orchestrator, and worker** touc
    - Never add `Co-Authored-By` or AI trailers to commit messages.
    - Always check `git status -sb` before and after edits.
 6. **Mandatory Checkpoint Update:** After finishing any milestone, contract change, or debugging discovery, update `CHECKPOINT.md` before finishing your turn.
+7. **Checkpoint Immediately (Master, 2026-12-10):** Write every finding, measurement, decision, agent result and next step into `CHECKPOINT.md` (Session Handoff block) the moment it happens, not at the end of the turn, so nothing is lost on compaction, crash or BSOD.
