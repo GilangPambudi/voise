@@ -193,7 +193,7 @@ impl ThemeReveal {
             mesh.add_triangle(b, a + 1, b + 1);
         }
 
-        ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("voise_theme_reveal")))
+        ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("voise_theme_reveal")))
             .add(mesh);
     }
 }
