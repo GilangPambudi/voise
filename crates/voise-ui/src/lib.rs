@@ -183,7 +183,7 @@ impl eframe::App for VoiseUiApp {
                     .fill(tokens.bg)
                     .inner_margin(Margin::symmetric(20, 14)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 self.draw_top_tabs(ui);
                 ui.add_space(12.0);
 

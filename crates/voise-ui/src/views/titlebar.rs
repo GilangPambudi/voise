@@ -2,21 +2,23 @@ use crate::icons::{draw_moon, draw_pixel_v_logo, draw_sun};
 use crate::state::UiState;
 use crate::theme::{font_bold, font_mono_medium};
 use egui::{
-    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind,
-    TopBottomPanel, Ui, pos2, vec2,
+    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Rect, Sense, Stroke, StrokeKind,
+    Ui, pos2, vec2,
 };
 use voise_core::{RouteStatus, ThemeMode};
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
-    TopBottomPanel::top("voise_titlebar")
-        .exact_height(52.0)
+    Panel::top("voise_titlebar")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(52.0)
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
                 .inner_margin(Margin::symmetric(16, 10)),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let panel_rect = ui.max_rect();
             ui.painter().line_segment(
                 [

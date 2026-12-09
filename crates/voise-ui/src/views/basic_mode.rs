@@ -12,12 +12,12 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
     let banner: Option<(&str, String, bool)> = match &state.route_status {
         RouteStatus::VirtualCableMissing => Some((
             "Virtual cable missing",
-            "VB-Audio Virtual Cable was not detected. Install VB-Cable or pick a virtual sink in General.",
+            "VB-Audio Virtual Cable was not detected. Install VB-Cable or pick a virtual sink in General.".to_owned(),
             false,
         )),
         RouteStatus::LoopbackBlocked => Some((
             "Loopback blocked",
-            "CABLE Output cannot be used as your microphone input because it would create a feedback loop.",
+            "CABLE Output cannot be used as your microphone input because it would create a feedback loop.".to_owned(),
             true,
         )),
         RouteStatus::DeviceError(err) => Some(("Audio device error", err.clone(), true)),

@@ -17,7 +17,7 @@ pub struct DeepFilterDenoiser {
 
 impl DeepFilterDenoiser {
     pub fn new(df: Box<DfTract>) -> Self {
-        let delay_samples = df.delay;
+        let delay_samples = df.delay();
         Self {
             df,
             noisy: Array2::<f32>::zeros((1, INTERNAL_FRAME_SAMPLES)),

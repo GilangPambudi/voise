@@ -2,7 +2,7 @@ use crate::icons::{draw_gear, draw_keyboard, draw_lightning, draw_mic, draw_slid
 use crate::state::{AppTab, UiState};
 use crate::theme::{ThemeTokens, font_semibold};
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Sense, SidePanel,
+    Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Rect, Sense,
     Stroke, Ui, pos2, vec2,
 };
 
@@ -75,15 +75,16 @@ fn nav_button(
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
-    SidePanel::left("voise_sidebar")
+    Panel::left("voise_sidebar")
         .resizable(false)
-        .exact_width(56.0)
+        .show_separator_line(false)
+        .exact_size(56.0)
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
                 .inner_margin(Margin::symmetric(8, 12)),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let panel_rect = ui.max_rect();
             ui.painter().line_segment(
                 [

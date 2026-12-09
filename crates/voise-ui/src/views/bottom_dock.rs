@@ -2,21 +2,23 @@ use crate::icons::{draw_headphones, draw_mic, draw_mic_off, draw_power};
 use crate::state::UiState;
 use crate::theme::font_medium;
 use egui::{
-    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind,
-    TopBottomPanel, Ui, vec2,
+    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Rect, Sense, Stroke, StrokeKind,
+    Ui, vec2,
 };
 use voise_core::EngineCommand;
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
-    TopBottomPanel::bottom("voise_bottom_dock")
-        .exact_height(88.0)
+    Panel::bottom("voise_bottom_dock")
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(88.0)
         .frame(
             Frame::new()
                 .fill(tokens.bg)
                 .inner_margin(Margin::symmetric(16, 8)),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
 

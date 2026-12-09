@@ -2,20 +2,21 @@ use crate::state::UiState;
 use crate::theme::{font_bold, font_medium, font_regular};
 use crate::widgets::cards::segmented_control;
 use crate::widgets::slider::styled_slider;
-use egui::{Frame, Margin, SidePanel, Stroke, Ui, pos2};
+use egui::{Frame, Margin, Panel, Stroke, Ui, pos2};
 use voise_core::{EngineCommand, PresetId};
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
-    SidePanel::right("voise_right_panel")
+    Panel::right("voise_right_panel")
         .resizable(false)
-        .exact_width(260.0)
+        .show_separator_line(false)
+        .exact_size(260.0)
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
                 .inner_margin(Margin::symmetric(18, 20)),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let panel_rect = ui.max_rect();
             ui.painter().line_segment(
                 [
