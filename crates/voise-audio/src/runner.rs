@@ -158,7 +158,7 @@ mod windows_runner {
     const TARGET_RENDER_FILL_FRAMES: f64 = 960.0;
 
     struct ActiveCapture {
-        stream: CaptureStream,
+        _stream: CaptureStream,
         consumer: rtrb::Consumer<f32>,
         resampler: InputResampler,
         channels: usize,
@@ -167,7 +167,7 @@ mod windows_runner {
     }
 
     struct ActiveRender {
-        stream: RenderStream,
+        _stream: RenderStream,
         producer: rtrb::Producer<f32>,
         resampler: SinkResampler,
         drift: PiDriftController,
@@ -321,10 +321,10 @@ mod windows_runner {
                         }
                     }
 
-                    if let Ok(df) = df_rx.try_recv() {
-                        if let Some(old) = pipeline.install_deep_filter(df) {
-                            let _ = drop_tx.try_send(old);
-                        }
+                    if let Ok(df) = df_rx.try_recv()
+                        && let Some(old) = pipeline.install_deep_filter(df)
+                    {
+                        let _ = drop_tx.try_send(old);
                     }
 
                     let mut hotplug_fired = false;
@@ -409,7 +409,7 @@ mod windows_runner {
                                         if let Ok(resampler) = InputResampler::new(rate) {
                                             telemetry.set_active_sample_rate(rate);
                                             capture = Some(ActiveCapture {
-                                                stream,
+                                                _stream: stream,
                                                 consumer: cons,
                                                 resampler,
                                                 channels: ch as usize,
@@ -437,7 +437,7 @@ mod windows_runner {
                                     ) {
                                         if let Ok(resampler) = SinkResampler::new(rate) {
                                             virtual_render = Some(ActiveRender {
-                                                stream,
+                                                _stream: stream,
                                                 producer: prod,
                                                 resampler,
                                                 drift: PiDriftController::new(
@@ -468,7 +468,7 @@ mod windows_runner {
                                         ) {
                                             if let Ok(resampler) = SinkResampler::new(rate) {
                                                 monitor_render = Some(ActiveRender {
-                                                    stream,
+                                                    _stream: stream,
                                                     producer: prod,
                                                     resampler,
                                                     drift: PiDriftController::new(
@@ -551,10 +551,10 @@ mod windows_runner {
                             if let Some(virt) = virtual_render.as_mut() {
                                 push_to_render(virt, &out_virt_480, &mut virt_interleaved);
                             }
-                            if hear_myself {
-                                if let Some(mon) = monitor_render.as_mut() {
-                                    push_to_render(mon, &out_mon_480, &mut mon_interleaved);
-                                }
+                            if hear_myself
+                                && let Some(mon) = monitor_render.as_mut()
+                            {
+                                push_to_render(mon, &out_mon_480, &mut mon_interleaved);
                             }
                         }
                     }
@@ -592,14 +592,14 @@ mod windows_runner {
         );
 
         let writable = render.producer.slots().min(scratch.len());
-        if writable > 0 {
-            if let Ok(mut chunk) = render.producer.write_chunk(writable) {
-                let (first, second) = chunk.as_mut_slices();
-                let n1 = first.len();
-                first.copy_from_slice(&scratch[..n1]);
-                second.copy_from_slice(&scratch[n1..writable]);
-                chunk.commit_all();
-            }
+        if writable > 0
+            && let Ok(mut chunk) = render.producer.write_chunk(writable)
+        {
+            let (first, second) = chunk.as_mut_slices();
+            let n1 = first.len();
+            first.copy_from_slice(&scratch[..n1]);
+            second.copy_from_slice(&scratch[n1..writable]);
+            chunk.commit_all();
         }
     }
 }
