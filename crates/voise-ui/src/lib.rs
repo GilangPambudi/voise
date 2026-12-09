@@ -247,9 +247,10 @@ impl eframe::App for VoiseUiApp {
                                         bottom: 8,
                                     })
                                     .show(ui, |ui| {
-                                        let slide = self.state.content_slide_offset();
-                                        if slide > 0.05 {
-                                            ui.add_space(slide);
+                                        let fade = self.state.content_fade_opacity();
+                                        if fade < 1.0 {
+                                            ui.multiply_opacity(fade);
+                                            ui.ctx().request_repaint();
                                         }
                                         ui.spacing_mut().item_spacing.y = 14.0;
                                         match self.state.active_tab {

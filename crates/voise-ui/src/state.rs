@@ -123,11 +123,11 @@ impl UiState {
         self.content_anim_start = Instant::now();
     }
 
-    pub fn content_slide_offset(&self) -> f32 {
+    pub fn content_fade_opacity(&self) -> f32 {
         let elapsed = self.content_anim_start.elapsed().as_secs_f32();
-        let t = (elapsed / 0.16).clamp(0.0, 1.0);
+        let t = (elapsed / 0.14).clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - t).powi(3);
-        (1.0 - eased) * 8.0
+        0.35 + 0.65 * eased
     }
 
     pub fn send_action(&self, action: UiOutboundAction) {
