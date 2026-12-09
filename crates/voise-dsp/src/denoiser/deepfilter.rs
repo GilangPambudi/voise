@@ -1,11 +1,16 @@
 use crate::denoiser::Denoiser;
 use crate::error::DspError;
-use deep_filter_rt::tract::DfTract;
+use deep_filter_rt::tract::{DfParams, DfTract, RuntimeParams};
 use ndarray::Array2;
 use voise_core::INTERNAL_FRAME_SAMPLES;
 
+const ATTEN_LIM_DB: f32 = 30.0;
+
 pub fn load_deep_filter_model() -> Result<Box<DfTract>, DspError> {
-    Ok(Box::new(DfTract::default()))
+    let params = RuntimeParams::default_with_ch(1).with_atten_lim(ATTEN_LIM_DB);
+    let df = DfTract::new(DfParams::default(), &params)
+        .map_err(|e| DspError::DeepFilterInit(e.to_string()))?;
+    Ok(Box::new(df))
 }
 
 pub struct DeepFilterDenoiser {
@@ -76,6 +81,48 @@ mod tests {
     use super::*;
     use std::f32::consts::PI;
     use voise_core::INTERNAL_SAMPLE_RATE;
+
+    #[test]
+    fn low_snr_speech_never_yields_a_run_of_exact_zeros() {
+        let model = load_deep_filter_model().expect("load deep filter model");
+        let mut denoiser = DeepFilterDenoiser::new(model);
+
+        let noise_amp = 10.0_f32.powf(-18.0 / 20.0);
+        let voice_amp = 10.0_f32.powf(-28.0 / 20.0);
+        let mut rng: u32 = 0x2468_ace1;
+        let mut input = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut output = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut run = 0usize;
+        let mut longest = 0usize;
+
+        for frame_idx in 0..150 {
+            for (i, sample) in input.iter_mut().enumerate() {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let unit = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                let n = (frame_idx * INTERNAL_FRAME_SAMPLES + i) as f32;
+                let t = n / INTERNAL_SAMPLE_RATE as f32;
+                let envelope = 0.5 + 0.5 * (2.0 * PI * 3.0 * t).sin();
+                let voice = voice_amp
+                    * envelope
+                    * ((2.0 * PI * 180.0 * t).sin() + 0.5 * (2.0 * PI * 900.0 * t).sin());
+                *sample = voice + unit * noise_amp;
+            }
+            denoiser.process_frame(&input, &mut output);
+            if frame_idx >= 20 {
+                for &s in output.iter() {
+                    if s == 0.0 {
+                        run += 1;
+                        longest = longest.max(run);
+                    } else {
+                        run = 0;
+                    }
+                }
+            }
+        }
+        assert!(longest < 48, "longest exact-zero run {longest}");
+    }
 
     #[test]
     fn deep_filter_processes_frames_and_attenuates_noise() {

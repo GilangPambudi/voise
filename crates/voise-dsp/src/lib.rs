@@ -8,6 +8,7 @@ pub mod mixer;
 pub mod noise_gate;
 pub mod pipeline;
 pub mod resampler;
+pub mod voice_dynamics;
 
 pub use denoiser::deepfilter::load_deep_filter_model;
 pub use error::DspError;

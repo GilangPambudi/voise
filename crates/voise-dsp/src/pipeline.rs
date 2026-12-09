@@ -3,6 +3,7 @@ use crate::eq::VocalEq;
 use crate::limiter::SoftLimiter;
 use crate::mixer::MixerGraph;
 use crate::noise_gate::NoiseGate;
+use crate::voice_dynamics::{HighPass, VoiceDynamics};
 use deep_filter_rt::tract::DfTract;
 use voise_core::{
     AtomicTelemetry, EngineCommand, EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE,
@@ -62,10 +63,13 @@ pub struct VoicePipeline {
     denoiser: DualDenoiser,
     noise_gate: NoiseGate,
     eq: VocalEq,
+    high_pass: HighPass,
+    dynamics: VoiceDynamics,
     limiter: SoftLimiter,
     mixer: MixerGraph,
     last_power: bool,
     work_buf: [f32; INTERNAL_FRAME_SAMPLES],
+    hp_buf: [f32; INTERNAL_FRAME_SAMPLES],
     denoised_buf: [f32; INTERNAL_FRAME_SAMPLES],
     blend_buf: [f32; INTERNAL_FRAME_SAMPLES],
 }
@@ -92,10 +96,13 @@ impl VoicePipeline {
             denoiser: DualDenoiser::new(cfg.noise_reduction_enabled, cfg.denoiser_engine),
             noise_gate: NoiseGate::new(cfg.noise_gate),
             eq: VocalEq::new(active_eq),
+            high_pass: HighPass::default(),
+            dynamics: VoiceDynamics::default(),
             limiter: SoftLimiter::default(),
             mixer: MixerGraph::new(cfg.mixer, false, false),
             last_power: cfg.engine_power,
             work_buf: [0.0; INTERNAL_FRAME_SAMPLES],
+            hp_buf: [0.0; INTERNAL_FRAME_SAMPLES],
             denoised_buf: [0.0; INTERNAL_FRAME_SAMPLES],
             blend_buf: [0.0; INTERNAL_FRAME_SAMPLES],
         }
@@ -180,6 +187,10 @@ impl VoicePipeline {
                 });
             }
             EngineCommand::SetPreset(preset) => {
+                if self.active_preset != *preset {
+                    self.high_pass.reset();
+                    self.dynamics.reset();
+                }
                 self.active_preset = *preset;
                 self.sync_eq_targets();
             }
@@ -245,16 +256,28 @@ impl VoicePipeline {
         let power_changed = self.engine_power != self.last_power;
 
         if self.engine_power || power_changed {
-            self.denoiser
-                .process_frame(&self.work_buf, &mut self.denoised_buf);
+            let clean_mic = self.active_preset == PresetId::CleanMic;
+            if clean_mic {
+                self.high_pass.process_frame(&self.work_buf, &mut self.hp_buf);
+                self.denoiser
+                    .process_frame(&self.hp_buf, &mut self.denoised_buf);
+            } else {
+                self.denoiser
+                    .process_frame(&self.work_buf, &mut self.denoised_buf);
+            }
             self.noise_gate.process_frame(&mut self.denoised_buf);
             self.eq.process_frame(&mut self.denoised_buf);
+            if clean_mic {
+                self.dynamics.process_frame(&mut self.denoised_buf);
+            }
 
             if self.denoised_buf.iter().any(|s| !s.is_finite()) {
                 self.denoised_buf.fill(0.0);
                 self.denoiser.reset();
                 self.noise_gate.reset();
                 self.eq.reset();
+                self.high_pass.reset();
+                self.dynamics.reset();
             }
 
             for sample in self.denoised_buf.iter_mut() {
