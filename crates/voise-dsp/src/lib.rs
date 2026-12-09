@@ -1,5 +1,15 @@
 #![forbid(unsafe_code)]
 
-pub fn crate_ready() -> bool {
-    true
-}
+pub mod denoiser;
+pub mod eq;
+pub mod error;
+pub mod limiter;
+pub mod mixer;
+pub mod noise_gate;
+pub mod pipeline;
+pub mod resampler;
+
+pub use denoiser::deepfilter::load_deep_filter_model;
+pub use error::DspError;
+pub use pipeline::VoicePipeline;
+pub use resampler::{InputResampler, SinkResampler};

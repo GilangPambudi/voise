@@ -48,6 +48,8 @@ Each worker may ONLY create or edit files inside its owned paths. If a worker di
 
 ## 4. Mandatory Worker Brief Template
 
+Before launching any worker batch, ask Master via `AskUserQuestion` which model and effort to use for workers, with `(Recommended)` defaulted to a model one tier smaller than the Coordinator (for example, Hydrogen at `high` effort) to save tokens, and pass `--model` / `--effort` explicitly to `worker-start`.
+
 Every time the Coordinator launches a worker (via `invoke_subagent` or Orca worker), include this exact structure:
 
 ```markdown

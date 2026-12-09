@@ -1,0 +1,220 @@
+use crate::error::AudioError;
+use crate::windows::{ComGuard, MmcssGuard};
+use crossbeam_channel::Sender;
+use std::mem::size_of;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use voise_core::EngineEvent;
+use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+use windows::Win32::Foundation::FALSE;
+use windows::Win32::Media::Audio::{
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Communications,
+    AudioClientProperties, IAudioCaptureClient, IAudioClient2,
+};
+use windows_core::Interface;
+
+pub struct CaptureStream {
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl CaptureStream {
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for CaptureStream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub fn start_capture(
+    device_id: &str,
+    bypass_windows_fx: bool,
+    mut producer: rtrb::Producer<f32>,
+    event_tx: Sender<EngineEvent>,
+    error_tx: Sender<()>,
+) -> Result<(CaptureStream, u32, u16), AudioError> {
+    let _com = ComGuard::new_mta();
+    let enumerator =
+        DeviceEnumerator::new().map_err(|e| AudioError::ComError(e.to_string()))?;
+    let device = enumerator
+        .get_device(device_id)
+        .map_err(|_| AudioError::DeviceNotFound(device_id.to_string()))?;
+
+    let mut client = device
+        .get_iaudioclient()
+        .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+    let mix_fmt = client
+        .get_mixformat()
+        .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+
+    let sample_rate = mix_fmt.get_samplespersec();
+    let channels = mix_fmt.get_nchannels().max(1);
+    let wave_fmt = WaveFormat::new(
+        32,
+        32,
+        &SampleType::Float,
+        sample_rate as usize,
+        channels as usize,
+        None,
+    );
+
+    let mode = StreamMode::EventsShared {
+        autoconvert: true,
+        buffer_duration_hns: 0,
+    };
+
+    if bypass_windows_fx {
+        let raw_ok = try_enable_raw_mode(&client).is_ok()
+            && client
+                .initialize_client(&wave_fmt, Direction::Capture, mode, None)
+                .is_ok();
+        if !raw_ok {
+            let _ = event_tx.try_send(EngineEvent::RawModeFallbackNotice(
+                "Hardware or driver rejected WASAPI Raw mode; using standard shared capture."
+                    .to_string(),
+            ));
+            client = device
+                .get_iaudioclient()
+                .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+            client
+                .initialize_client(&wave_fmt, Direction::Capture, mode, None)
+                .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+        }
+    } else {
+        client
+            .initialize_client(&wave_fmt, Direction::Capture, mode, None)
+            .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+    }
+
+    let event_handle = client
+        .set_get_eventhandle()
+        .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+    let capture_com: IAudioCaptureClient = unsafe {
+        client
+            .as_iaudioclient()
+            .GetService()
+            .map_err(|e| AudioError::StreamInit(e.to_string()))?
+    };
+
+    client
+        .start_stream()
+        .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+
+    let handle = thread::Builder::new()
+        .name("voise-capture".to_string())
+        .spawn(move || {
+            let _com = ComGuard::new_mta();
+            let _mmcss = MmcssGuard::pro_audio();
+            let ch = channels as usize;
+
+            while !stop_flag.load(Ordering::Acquire) {
+                if event_handle.wait_for_event(200).is_err() {
+                    continue;
+                }
+                if stop_flag.load(Ordering::Acquire) {
+                    break;
+                }
+                loop {
+                    let packet_frames = match unsafe { capture_com.GetNextPacketSize() } {
+                        Ok(n) => n,
+                        Err(_) => {
+                            let _ = error_tx.try_send(());
+                            return;
+                        }
+                    };
+                    if packet_frames == 0 {
+                        break;
+                    }
+                    let mut data_ptr = std::ptr::null_mut();
+                    let mut num_frames = 0u32;
+                    let mut flags = 0u32;
+                    if unsafe {
+                        capture_com.GetBuffer(
+                            &mut data_ptr,
+                            &mut num_frames,
+                            &mut flags,
+                            None,
+                            None,
+                        )
+                    }
+                    .is_err()
+                    {
+                        let _ = error_tx.try_send(());
+                        return;
+                    }
+
+                    let total_samples = num_frames as usize * ch;
+                    if total_samples > 0 {
+                        let silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0
+                            || data_ptr.is_null();
+                        let writable = producer.slots().min(total_samples);
+                        if writable > 0 {
+                            if let Ok(mut chunk) = producer.write_chunk(writable) {
+                                let (first, second) = chunk.as_mut_slices();
+                                if silent {
+                                    first.fill(0.0);
+                                    second.fill(0.0);
+                                } else {
+                                    let src = unsafe {
+                                        std::slice::from_raw_parts(
+                                            data_ptr as *const f32,
+                                            writable,
+                                        )
+                                    };
+                                    let n1 = first.len();
+                                    first.copy_from_slice(&src[..n1]);
+                                    second.copy_from_slice(&src[n1..]);
+                                }
+                                chunk.commit_all();
+                            }
+                        }
+                    }
+
+                    if unsafe { capture_com.ReleaseBuffer(num_frames) }.is_err() {
+                        let _ = error_tx.try_send(());
+                        return;
+                    }
+                }
+            }
+
+            let _ = client.stop_stream();
+        })?;
+
+    Ok((
+        CaptureStream {
+            stop,
+            handle: Some(handle),
+        },
+        sample_rate,
+        channels,
+    ))
+}
+
+fn try_enable_raw_mode(client: &AudioClient) -> Result<(), AudioError> {
+    let client2: IAudioClient2 = client
+        .as_iaudioclient()
+        .cast()
+        .map_err(|e| AudioError::StreamInit(e.to_string()))?;
+    let props = AudioClientProperties {
+        cbSize: size_of::<AudioClientProperties>() as u32,
+        bIsOffload: FALSE,
+        eCategory: AudioCategory_Communications,
+        Options: AUDCLNT_STREAMOPTIONS_RAW,
+    };
+    unsafe { client2.SetClientProperties(&props) }
+        .map_err(|e| AudioError::StreamInit(e.to_string()))
+}

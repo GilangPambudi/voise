@@ -1,0 +1,112 @@
+use crate::icons::{draw_moon, draw_pixel_v_logo, draw_sun};
+use crate::state::UiState;
+use crate::theme::{font_bold, font_mono_medium};
+use egui::{
+    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Sense, Stroke, StrokeKind,
+    TopBottomPanel, Ui, pos2, vec2,
+};
+use voise_core::{RouteStatus, ThemeMode};
+
+pub fn show(ui: &mut Ui, state: &mut UiState) {
+    let tokens = state.tokens;
+    TopBottomPanel::top("voise_titlebar")
+        .exact_height(52.0)
+        .frame(
+            Frame::new()
+                .fill(tokens.sidebar)
+                .inner_margin(Margin::symmetric(16, 10)),
+        )
+        .show_inside(ui, |ui| {
+            let panel_rect = ui.max_rect();
+            ui.painter().line_segment(
+                [
+                    pos2(panel_rect.left() - 16.0, panel_rect.bottom() + 10.0),
+                    pos2(panel_rect.right() + 16.0, panel_rect.bottom() + 10.0),
+                ],
+                Stroke::new(1.0, tokens.border_subtle),
+            );
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (logo_rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                draw_pixel_v_logo(ui.painter(), logo_rect, tokens.accent, tokens.accent_fg);
+
+                ui.label(
+                    egui::RichText::new("Voise")
+                        .font(font_bold(15.0))
+                        .color(tokens.fg),
+                );
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+
+                    let (theme_rect, theme_resp) =
+                        ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                    if theme_resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    if theme_resp.clicked() {
+                        state.toggle_theme(ui.ctx());
+                    }
+                    let btn_bg = if theme_resp.hovered() {
+                        tokens.surface_hover
+                    } else {
+                        tokens.surface_2
+                    };
+                    ui.painter()
+                        .rect_filled(theme_rect, CornerRadius::same(8), btn_bg);
+                    ui.painter().rect_stroke(
+                        theme_rect,
+                        CornerRadius::same(8),
+                        Stroke::new(1.0, tokens.border),
+                        StrokeKind::Inside,
+                    );
+                    let icon_rect = Rect::from_center_size(theme_rect.center(), vec2(16.0, 16.0));
+                    match state.config.theme {
+                        ThemeMode::Dark => draw_sun(ui.painter(), icon_rect, tokens.muted, 1.6),
+                        ThemeMode::Light => draw_moon(ui.painter(), icon_rect, tokens.muted, 1.6),
+                    }
+
+                    let snap = state.telemetry.snapshot();
+                    let mb_text = if snap.working_set_mb > 0.5 {
+                        format!("~{:.0} MB", snap.working_set_mb)
+                    } else {
+                        "~32 MB".to_owned()
+                    };
+                    let khz = snap.active_sample_rate / 1000;
+                    let pill_text = format!(
+                        "{mb_text} · {khz} kHz · {} ms",
+                        snap.active_latency_ms
+                    );
+                    let dot_active = state.config.engine_power
+                        && !state.muted
+                        && matches!(state.route_status, RouteStatus::Active);
+                    let dot_color = if dot_active {
+                        tokens.green
+                    } else {
+                        tokens.faint
+                    };
+
+                    Frame::new()
+                        .fill(tokens.surface_2)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 7.0;
+                                let (dot_rect, _) =
+                                    ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+                                ui.painter()
+                                    .circle_filled(dot_rect.center(), 3.5, dot_color);
+                                ui.label(
+                                    egui::RichText::new(pill_text)
+                                        .font(font_mono_medium(12.0))
+                                        .color(tokens.muted),
+                                );
+                            });
+                        });
+                });
+            });
+        });
+}
