@@ -14,6 +14,15 @@ use windows::Win32::System::Threading::{
 };
 use windows_core::w;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamKind {
+    Capture,
+    Virtual,
+    Monitor,
+}
+
+pub const STREAM_WATCHDOG_MS: u128 = 1000;
+
 pub struct ComGuard {
     initialized: bool,
 }

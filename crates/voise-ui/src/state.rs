@@ -228,6 +228,15 @@ impl UiState {
                 EngineEvent::RawModeFallbackNotice(msg) => {
                     self.raw_fallback_notice = Some(msg);
                 }
+                EngineEvent::DenoiserFallback { from, to, .. } => {
+                    self.config.denoiser_engine = to;
+                    self.mark_config_dirty();
+                    self.raw_fallback_notice = Some(format!(
+                        "{} was too heavy for this CPU, switched to {}.",
+                        from.display_name(),
+                        to.display_name()
+                    ));
+                }
             }
         }
 

@@ -111,15 +111,31 @@ impl DeviceInventory {
             })
     }
 
+    pub fn is_builtin_speaker_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("speaker") && !lower.contains("headphone")
+    }
+
     pub fn default_monitor_render(&self) -> Option<&AudioDeviceInfo> {
-        self.render
-            .iter()
-            .find(|d| d.is_default && !Self::is_virtual_cable_render_name(&d.name))
-            .or_else(|| {
-                self.render
-                    .iter()
-                    .find(|d| !Self::is_virtual_cable_render_name(&d.name))
-            })
+        self.render.iter().find(|d| {
+            d.is_default
+                && !Self::is_virtual_cable_render_name(&d.name)
+                && !Self::is_builtin_speaker_name(&d.name)
+        })
+    }
+
+    pub fn resolve_monitor(&self, configured_id: Option<&str>) -> Option<&AudioDeviceInfo> {
+        match configured_id {
+            Some(id) => self.find_render(id),
+            None => self.default_monitor_render(),
+        }
+    }
+
+    pub fn resolve_capture(&self, configured_id: Option<&str>) -> Option<&AudioDeviceInfo> {
+        match configured_id {
+            Some(id) => self.find_capture(id),
+            None => self.default_physical_capture(),
+        }
     }
 }
 
@@ -214,7 +230,7 @@ mod tests {
             kind: DeviceKind::Render,
             sample_rate: 48_000,
             channels,
-            is_default: false,
+            is_default: id == "hp",
         };
         let inv = DeviceInventory {
             capture: vec![],
@@ -285,6 +301,76 @@ mod tests {
         assert_eq!(
             inv.default_monitor_render().map(|d| d.id.as_str()),
             Some("ren-hp")
+        );
+    }
+
+    fn render_dev(id: &str, name: &str, is_default: bool) -> AudioDeviceInfo {
+        AudioDeviceInfo {
+            id: id.into(),
+            name: name.into(),
+            kind: DeviceKind::Render,
+            sample_rate: 48_000,
+            channels: 2,
+            is_default,
+        }
+    }
+
+    #[test]
+    fn builtin_speaker_name_detection() {
+        assert!(DeviceInventory::is_builtin_speaker_name("Speakers (Realtek(R) Audio)"));
+        assert!(DeviceInventory::is_builtin_speaker_name("Speaker (Realtek High Definition Audio)"));
+        assert!(!DeviceInventory::is_builtin_speaker_name("Headphones (Realtek(R) Audio)"));
+        assert!(!DeviceInventory::is_builtin_speaker_name("Speaker Headphone (Realtek)"));
+        assert!(!DeviceInventory::is_builtin_speaker_name("Headset (WH-1000XM4)"));
+    }
+
+    #[test]
+    fn monitor_default_never_falls_back_to_speakers() {
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render_dev("spk", "Speakers (Realtek(R) Audio)", true),
+                render_dev("hp", "Headphones (USB)", false),
+            ],
+        };
+        assert!(inv.default_monitor_render().is_none());
+        assert!(inv.resolve_monitor(None).is_none());
+
+        let no_default = DeviceInventory {
+            capture: vec![],
+            render: vec![render_dev("hp", "Headphones (USB)", false)],
+        };
+        assert!(no_default.default_monitor_render().is_none());
+    }
+
+    #[test]
+    fn monitor_configured_missing_device_stays_off() {
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![render_dev("hp-default", "Headphones (Realtek(R) Audio)", true)],
+        };
+        assert!(inv.resolve_monitor(Some("gone-usb")).is_none());
+        assert_eq!(
+            inv.resolve_monitor(Some("hp-default")).map(|d| d.id.as_str()),
+            Some("hp-default")
+        );
+        assert_eq!(
+            inv.resolve_monitor(None).map(|d| d.id.as_str()),
+            Some("hp-default")
+        );
+    }
+
+    #[test]
+    fn capture_configured_missing_device_does_not_fall_back() {
+        let inv = sample_inventory();
+        assert!(inv.resolve_capture(Some("gone-mic")).is_none());
+        assert_eq!(
+            inv.resolve_capture(Some("cap-kiip")).map(|d| d.id.as_str()),
+            Some("cap-kiip")
+        );
+        assert_eq!(
+            inv.resolve_capture(None).map(|d| d.id.as_str()),
+            Some("cap-kiip")
         );
     }
 

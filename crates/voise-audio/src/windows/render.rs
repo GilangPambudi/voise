@@ -1,9 +1,10 @@
 use crate::error::AudioError;
-use crate::windows::{ComGuard, MmcssGuard};
+use crate::windows::{ComGuard, MmcssGuard, STREAM_WATCHDOG_MS, StreamKind};
 use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 use voise_core::AtomicTelemetry;
 use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 use windows::Win32::Media::Audio::IAudioRenderClient;
@@ -35,7 +36,8 @@ pub fn start_render(
     device_id: &str,
     mut consumer: rtrb::Consumer<f32>,
     telemetry: Arc<AtomicTelemetry>,
-    error_tx: Sender<()>,
+    kind: StreamKind,
+    error_tx: Sender<StreamKind>,
 ) -> Result<(RenderStream, u32, u16), AudioError> {
     let device_id = device_id.to_string();
     let stop = Arc::new(AtomicBool::new(false));
@@ -134,13 +136,26 @@ pub fn start_render(
                 };
 
             let ch = channels as usize;
-            let fade_frames = ((sample_rate as usize * 2) / 1000).max(1);
+            let rate = sample_rate as usize;
+            let fade_frames = ((rate * 2) / 1000).max(1);
+            let fade_in_frames = ((rate * 5) / 1000).max(1);
+            let target_samples = (rate / 50).max(1) * ch;
+            let high_samples = ((rate * 150) / 1000).max(1) * ch;
             let mut last_frame = vec![0.0_f32; ch];
+            let mut primed = false;
+            let mut fade_in_pos = fade_in_frames;
+            let mut high_since: Option<Instant> = None;
+            let mut last_event = Instant::now();
 
             while !stop_flag.load(Ordering::Acquire) {
                 if event_handle.wait_for_event(200).is_err() {
+                    if last_event.elapsed().as_millis() > STREAM_WATCHDOG_MS {
+                        let _ = error_tx.try_send(kind);
+                        break;
+                    }
                     continue;
                 }
+                last_event = Instant::now();
                 if stop_flag.load(Ordering::Acquire) {
                     break;
                 }
@@ -148,7 +163,7 @@ pub fn start_render(
                 let padding = match client.get_current_padding() {
                     Ok(p) => p,
                     Err(_) => {
-                        let _ = error_tx.try_send(());
+                        let _ = error_tx.try_send(kind);
                         break;
                     }
                 };
@@ -160,7 +175,7 @@ pub fn start_render(
                 let data_ptr = match unsafe { render_com.GetBuffer(available_frames) } {
                     Ok(p) => p,
                     Err(_) => {
-                        let _ = error_tx.try_send(());
+                        let _ = error_tx.try_send(kind);
                         break;
                     }
                 };
@@ -171,41 +186,76 @@ pub fn start_render(
                     std::slice::from_raw_parts_mut(data_ptr as *mut f32, needed_samples)
                 };
 
-                let avail_samples = (consumer.slots() / ch) * ch;
-                let read_samples = avail_samples.min(needed_samples);
-
-                if read_samples > 0
-                    && let Ok(chunk) = consumer.read_chunk(read_samples)
-                {
-                    let (first, second) = chunk.as_slices();
-                    let n1 = first.len();
-                    out_slice[..n1].copy_from_slice(first);
-                    out_slice[n1..read_samples].copy_from_slice(second);
-                    chunk.commit_all();
-                    let tail_start = read_samples - ch;
-                    last_frame.copy_from_slice(&out_slice[tail_start..read_samples]);
+                if !primed && consumer.slots() >= target_samples {
+                    primed = true;
+                    fade_in_pos = 0;
                 }
 
-                if read_samples < needed_samples {
-                    telemetry.inc_xruns();
-                    let missing_frames = (needed_samples - read_samples) / ch;
-                    let fade_count = missing_frames.min(fade_frames);
-                    for f in 0..fade_count {
-                        let gain = 1.0 - ((f + 1) as f32 / fade_count as f32);
-                        let base = read_samples + f * ch;
-                        for c in 0..ch {
-                            out_slice[base + c] = last_frame[c] * gain;
+                if !primed {
+                    out_slice.fill(0.0);
+                } else {
+                    let queued = (consumer.slots() / ch) * ch;
+                    if queued > high_samples {
+                        let since = *high_since.get_or_insert_with(Instant::now);
+                        if since.elapsed().as_millis() > 1000 {
+                            let drop_samples = queued - target_samples;
+                            if let Ok(chunk) = consumer.read_chunk(drop_samples) {
+                                chunk.commit_all();
+                            }
+                            high_since = None;
                         }
+                    } else {
+                        high_since = None;
                     }
-                    let silence_start = read_samples + fade_count * ch;
-                    if silence_start < needed_samples {
-                        out_slice[silence_start..needed_samples].fill(0.0);
+
+                    let avail_samples = (consumer.slots() / ch) * ch;
+                    let read_samples = avail_samples.min(needed_samples);
+
+                    if read_samples > 0
+                        && let Ok(chunk) = consumer.read_chunk(read_samples)
+                    {
+                        let (first, second) = chunk.as_slices();
+                        let n1 = first.len();
+                        out_slice[..n1].copy_from_slice(first);
+                        out_slice[n1..read_samples].copy_from_slice(second);
+                        chunk.commit_all();
+
+                        let mut f = 0;
+                        while fade_in_pos < fade_in_frames && f * ch < read_samples {
+                            let gain = (fade_in_pos + 1) as f32 / fade_in_frames as f32;
+                            for c in 0..ch {
+                                out_slice[f * ch + c] *= gain;
+                            }
+                            fade_in_pos += 1;
+                            f += 1;
+                        }
+
+                        let tail_start = read_samples - ch;
+                        last_frame.copy_from_slice(&out_slice[tail_start..read_samples]);
                     }
-                    last_frame.fill(0.0);
+
+                    if read_samples < needed_samples {
+                        telemetry.inc_xruns();
+                        fade_in_pos = 0;
+                        let missing_frames = (needed_samples - read_samples) / ch;
+                        let fade_count = missing_frames.min(fade_frames);
+                        for f in 0..fade_count {
+                            let gain = 1.0 - ((f + 1) as f32 / fade_count as f32);
+                            let base = read_samples + f * ch;
+                            for c in 0..ch {
+                                out_slice[base + c] = last_frame[c] * gain;
+                            }
+                        }
+                        let silence_start = read_samples + fade_count * ch;
+                        if silence_start < needed_samples {
+                            out_slice[silence_start..needed_samples].fill(0.0);
+                        }
+                        last_frame.fill(0.0);
+                    }
                 }
 
                 if unsafe { render_com.ReleaseBuffer(available_frames, 0) }.is_err() {
-                    let _ = error_tx.try_send(());
+                    let _ = error_tx.try_send(kind);
                     break;
                 }
             }

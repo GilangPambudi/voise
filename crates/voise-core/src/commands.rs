@@ -35,4 +35,9 @@ pub enum EngineEvent {
     DeepFilterLoadState(ModelLoadState),
     ConnectedAppsChanged(Vec<String>),
     RawModeFallbackNotice(String),
+    DenoiserFallback {
+        from: DenoiserEngine,
+        to: DenoiserEngine,
+        reason: String,
+    },
 }

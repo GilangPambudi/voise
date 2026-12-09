@@ -1,10 +1,17 @@
 use crate::error::AudioError;
 use crossbeam_channel::Sender;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use voise_core::{
-    AtomicTelemetry, DeviceInventory, EngineCommand, EngineEvent, VoiseConfig,
+    AtomicTelemetry, AudioDeviceInfo, DeviceInventory, EngineCommand, EngineEvent, VoiseConfig,
 };
+
+const DF_OVERLOAD_AVG_US: u64 = 7000;
+const DF_WINDOW_FRAMES: u32 = 150;
+const PANIC_LIMIT: usize = 3;
+const PANIC_WINDOW: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct PiDriftController {
@@ -78,6 +85,64 @@ pub fn is_loopback_blocked(
     }
 }
 
+fn record_command(replay: &mut Vec<EngineCommand>, cmd: &EngineCommand) {
+    let disc = std::mem::discriminant(cmd);
+    replay.retain(|c| std::mem::discriminant(c) != disc);
+    replay.push(cmd.clone());
+}
+
+fn format_changed(old: Option<&AudioDeviceInfo>, new: Option<&AudioDeviceInfo>) -> bool {
+    match (old, new) {
+        (Some(a), Some(b)) => a.sample_rate != b.sample_rate || a.channels != b.channels,
+        _ => false,
+    }
+}
+
+#[derive(Debug, Default)]
+struct OverloadMeter {
+    sum_us: u64,
+    frames: u32,
+}
+
+impl OverloadMeter {
+    fn record(&mut self, frame_us: u32) -> Option<u64> {
+        self.sum_us += u64::from(frame_us);
+        self.frames += 1;
+        if self.frames < DF_WINDOW_FRAMES {
+            return None;
+        }
+        let avg = self.sum_us / u64::from(self.frames);
+        self.reset();
+        Some(avg)
+    }
+
+    fn reset(&mut self) {
+        self.sum_us = 0;
+        self.frames = 0;
+    }
+
+    fn is_overloaded(avg_us: u64) -> bool {
+        avg_us > DF_OVERLOAD_AVG_US
+    }
+}
+
+#[derive(Debug, Default)]
+struct PanicGuard {
+    times: VecDeque<Instant>,
+}
+
+impl PanicGuard {
+    fn record(&mut self, now: Instant) -> bool {
+        self.times.push_back(now);
+        while let Some(&oldest) = self.times.front()
+            && now.duration_since(oldest) > PANIC_WINDOW
+        {
+            self.times.pop_front();
+        }
+        self.times.len() >= PANIC_LIMIT
+    }
+}
+
 pub struct AudioEngineHandle {
     cmd_tx: Sender<EngineCommand>,
     worker: Option<JoinHandle<()>>,
@@ -145,17 +210,24 @@ mod windows_runner {
     use crate::windows::hotplug::HotplugWatcher;
     use crate::windows::render::{RenderStream, start_render};
     use crate::windows::sessions::SessionWatcher;
-    use crate::windows::{ComGuard, MmcssGuard, enumerate_devices};
-    use std::collections::VecDeque;
+    use crate::windows::{ComGuard, MmcssGuard, StreamKind, enumerate_devices};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Mutex;
     use std::thread;
-    use std::time::{Duration, Instant};
-    use voise_core::{INTERNAL_FRAME_SAMPLES, ModelLoadState, RouteStatus};
+    use voise_core::{DenoiserEngine, INTERNAL_FRAME_SAMPLES, ModelLoadState, RouteStatus};
     use voise_dsp::{InputResampler, SinkResampler, VoicePipeline};
 
     const RINGBUF_CAPACITY: usize = 4800 * 4;
     const MAX_CAPTURE_FRAMES: usize = 2400;
     const TARGET_RENDER_FILL_FRAMES: f64 = 960.0;
+    const MAX_FRAMES_PER_ITER: usize = 8;
+    const MAX_FIFO_SAMPLES: usize = INTERNAL_FRAME_SAMPLES * 10;
+    const KEEP_FIFO_SAMPLES: usize = INTERNAL_FRAME_SAMPLES * 3;
+    const RETRY_FAST: Duration = Duration::from_millis(900);
+    const RETRY_SLOW: Duration = Duration::from_secs(3);
+    const FAST_ATTEMPTS: u32 = 5;
+    const AUDIO_STALL: Duration = Duration::from_secs(2);
+    const LOOP_GAP: Duration = Duration::from_secs(5);
 
     struct ActiveCapture {
         _stream: CaptureStream,
@@ -175,6 +247,13 @@ mod windows_runner {
         device_id: String,
     }
 
+    struct Persist {
+        config: VoiseConfig,
+        hear_myself: bool,
+        engine: DenoiserEngine,
+        replay: Vec<EngineCommand>,
+    }
+
     fn update_virtual_capture_watch(
         inventory: &DeviceInventory,
         id_handle: &Arc<Mutex<Option<String>>>,
@@ -187,14 +266,74 @@ mod windows_runner {
         }
     }
 
+    fn build_capture(
+        device_id: &str,
+        bypass_windows_fx: bool,
+        telemetry: &Arc<AtomicTelemetry>,
+        event_tx: &Sender<EngineEvent>,
+        err_tx: &Sender<StreamKind>,
+    ) -> Option<ActiveCapture> {
+        let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
+        let (stream, rate, ch) = start_capture(
+            device_id,
+            bypass_windows_fx,
+            prod,
+            event_tx.clone(),
+            err_tx.clone(),
+        )
+        .ok()?;
+        match InputResampler::new(rate) {
+            Ok(resampler) => {
+                telemetry.set_active_sample_rate(rate);
+                Some(ActiveCapture {
+                    _stream: stream,
+                    consumer: cons,
+                    resampler,
+                    channels: ch as usize,
+                    sample_rate: rate,
+                    device_id: device_id.to_string(),
+                })
+            }
+            Err(_) => {
+                stream.stop();
+                None
+            }
+        }
+    }
+
+    fn build_render(
+        device_id: &str,
+        kind: StreamKind,
+        telemetry: &Arc<AtomicTelemetry>,
+        err_tx: &Sender<StreamKind>,
+    ) -> Option<ActiveRender> {
+        let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
+        let (stream, rate, ch) =
+            start_render(device_id, cons, Arc::clone(telemetry), kind, err_tx.clone()).ok()?;
+        match SinkResampler::new(rate) {
+            Ok(resampler) => Some(ActiveRender {
+                _stream: stream,
+                producer: prod,
+                resampler,
+                drift: PiDriftController::new(TARGET_RENDER_FILL_FRAMES),
+                channels: ch as usize,
+                device_id: device_id.to_string(),
+            }),
+            Err(_) => {
+                stream.stop();
+                None
+            }
+        }
+    }
+
     pub fn start_engine(
-        mut config: VoiseConfig,
+        config: VoiseConfig,
         telemetry: Arc<AtomicTelemetry>,
         event_tx: Sender<EngineEvent>,
     ) -> Result<AudioEngineHandle, AudioError> {
         let (cmd_tx, cmd_rx) = crossbeam_channel::bounded::<EngineCommand>(256);
         let (hotplug_tx, hotplug_rx) = crossbeam_channel::bounded::<()>(8);
-        let (stream_err_tx, stream_err_rx) = crossbeam_channel::bounded::<()>(16);
+        let (stream_err_tx, stream_err_rx) = crossbeam_channel::bounded::<StreamKind>(16);
 
         let hotplug = HotplugWatcher::start(hotplug_tx)?;
         let sessions = SessionWatcher::start(event_tx.clone())?;
@@ -203,27 +342,34 @@ mod windows_runner {
         let (df_tx, df_rx) = crossbeam_channel::bounded(1);
         let (drop_tx, drop_rx) = crossbeam_channel::unbounded();
 
-        let loader_events = event_tx.clone();
-        let _ = thread::Builder::new()
-            .name("voise-df-loader".to_string())
-            .spawn(move || {
-                let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
-                    ModelLoadState::Loading,
-                ));
-                match voise_dsp::load_deep_filter_model() {
-                    Ok(model) => {
-                        let _ = df_tx.send(model);
+        let spawn_loader = {
+            let loader_events = event_tx.clone();
+            move || {
+                let df_tx = df_tx.clone();
+                let loader_events = loader_events.clone();
+                let _ = thread::Builder::new()
+                    .name("voise-df-loader".to_string())
+                    .spawn(move || {
                         let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
-                            ModelLoadState::Ready,
+                            ModelLoadState::Loading,
                         ));
-                    }
-                    Err(err) => {
-                        let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
-                            ModelLoadState::Failed(err.to_string()),
-                        ));
-                    }
-                }
-            });
+                        match voise_dsp::load_deep_filter_model() {
+                            Ok(model) => {
+                                let _ = df_tx.send(model);
+                                let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
+                                    ModelLoadState::Ready,
+                                ));
+                            }
+                            Err(err) => {
+                                let _ = loader_events.try_send(EngineEvent::DeepFilterLoadState(
+                                    ModelLoadState::Failed(err.to_string()),
+                                ));
+                            }
+                        }
+                    });
+            }
+        };
+        spawn_loader();
 
         let _ = thread::Builder::new()
             .name("voise-dropper".to_string())
@@ -239,348 +385,477 @@ mod windows_runner {
                 let _com = ComGuard::new_mta();
                 let _mmcss = MmcssGuard::pro_audio();
 
-                let mut pipeline = VoicePipeline::new(&config);
-                let mut hear_myself = false;
-                let mut inventory = enumerate_devices().unwrap_or_default();
-                update_virtual_capture_watch(&inventory, &session_id_handle);
-                let _ = event_tx.try_send(EngineEvent::DevicesUpdated(inventory.clone()));
-
-                let mut capture: Option<ActiveCapture> = None;
-                let mut virtual_render: Option<ActiveRender> = None;
-                let mut monitor_render: Option<ActiveRender> = None;
-                let mut route_status = RouteStatus::Reconnecting;
-                let mut status_delivered = true;
-                let mut needs_rebuild = true;
-                let mut last_reconnect_attempt = Instant::now() - Duration::from_secs(5);
-
-                let mut cap_interleaved = vec![0.0_f32; 4096];
-                let mut mono_48k = Vec::with_capacity(4096);
-                let mut frame_fifo: VecDeque<f32> = VecDeque::with_capacity(8192);
-                let mut in_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
-                let mut out_virt_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
-                let mut out_mon_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
-                let mut virt_interleaved = Vec::with_capacity(4096);
-                let mut mon_interleaved = Vec::with_capacity(4096);
+                let mut persist = Persist {
+                    engine: config.denoiser_engine,
+                    hear_myself: false,
+                    replay: Vec::with_capacity(32),
+                    config,
+                };
+                let mut panic_guard = PanicGuard::default();
 
                 loop {
-                    while let Ok(cmd) = cmd_rx.try_recv() {
-                        match cmd {
-                            EngineCommand::Shutdown => {
-                                drop(capture);
-                                drop(virtual_render);
-                                drop(monitor_render);
-                                return;
-                            }
-                            EngineCommand::SetInputDevice(id) => {
-                                config.input_device_id = id;
-                                capture = None;
-                                needs_rebuild = true;
-                            }
-                            EngineCommand::SetVirtualOutputDevice(id) => {
-                                config.virtual_device_id = id;
-                                virtual_render = None;
-                                needs_rebuild = true;
-                            }
-                            EngineCommand::SetMonitorOutputDevice(id) => {
-                                config.monitor_device_id = id;
-                                monitor_render = None;
-                                needs_rebuild = true;
-                            }
-                            EngineCommand::SetBypassWindowsFx(bypass) => {
-                                if config.bypass_windows_fx != bypass {
-                                    config.bypass_windows_fx = bypass;
-                                    capture = None;
-                                    needs_rebuild = true;
-                                }
-                            }
-                            EngineCommand::SetHearMyself(enabled) => {
-                                if hear_myself != enabled {
-                                    hear_myself = enabled;
-                                    if !hear_myself {
-                                        monitor_render = None;
-                                    } else {
+                    let outcome = catch_unwind(AssertUnwindSafe(|| {
+                        let mut pipeline = VoicePipeline::new(&persist.config);
+                        for cmd in &persist.replay {
+                            pipeline.apply_command(cmd);
+                        }
+                        let mut inventory = enumerate_devices().unwrap_or_default();
+                        update_virtual_capture_watch(&inventory, &session_id_handle);
+                        let _ = event_tx.try_send(EngineEvent::DevicesUpdated(inventory.clone()));
+
+                        let mut capture: Option<ActiveCapture> = None;
+                        let mut virtual_render: Option<ActiveRender> = None;
+                        let mut monitor_render: Option<ActiveRender> = None;
+                        let mut route_status = RouteStatus::Reconnecting;
+                        let mut status_delivered = false;
+                        let mut needs_rebuild = true;
+                        let mut failed_attempts: u32 = 0;
+                        let mut monitor_resolvable = false;
+                        let mut last_reconnect_attempt = Instant::now() - Duration::from_secs(5);
+                        let mut last_audio = Instant::now();
+                        let mut last_tick = Instant::now();
+                        let mut overload = OverloadMeter::default();
+
+                        let mut cap_interleaved = vec![0.0_f32; 4096];
+                        let mut mono_48k = Vec::with_capacity(4096);
+                        let mut frame_fifo: VecDeque<f32> = VecDeque::with_capacity(8192);
+                        let mut in_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+                        let mut out_virt_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+                        let mut out_mon_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+                        let mut virt_interleaved = Vec::with_capacity(4096);
+                        let mut mon_interleaved = Vec::with_capacity(4096);
+
+                        loop {
+                            while let Ok(cmd) = cmd_rx.try_recv() {
+                                match cmd {
+                                    EngineCommand::Shutdown => {
+                                        return;
+                                    }
+                                    EngineCommand::SetInputDevice(id) => {
+                                        persist.config.input_device_id = id;
+                                        capture = None;
+                                        frame_fifo.clear();
                                         needs_rebuild = true;
+                                        failed_attempts = 0;
+                                    }
+                                    EngineCommand::SetVirtualOutputDevice(id) => {
+                                        persist.config.virtual_device_id = id;
+                                        virtual_render = None;
+                                        needs_rebuild = true;
+                                        failed_attempts = 0;
+                                    }
+                                    EngineCommand::SetMonitorOutputDevice(id) => {
+                                        persist.config.monitor_device_id = id;
+                                        monitor_render = None;
+                                        needs_rebuild = true;
+                                        failed_attempts = 0;
+                                    }
+                                    EngineCommand::SetBypassWindowsFx(bypass) => {
+                                        if persist.config.bypass_windows_fx != bypass {
+                                            persist.config.bypass_windows_fx = bypass;
+                                            capture = None;
+                                            frame_fifo.clear();
+                                            needs_rebuild = true;
+                                        }
+                                    }
+                                    EngineCommand::SetHearMyself(enabled) => {
+                                        if persist.hear_myself != enabled {
+                                            persist.hear_myself = enabled;
+                                            if enabled {
+                                                needs_rebuild = true;
+                                            } else {
+                                                monitor_render = None;
+                                            }
+                                        }
+                                        pipeline.apply_command(&cmd);
+                                        record_command(&mut persist.replay, &cmd);
+                                    }
+                                    EngineCommand::SetDenoiserEngine(engine) => {
+                                        persist.engine = engine;
+                                        persist.config.denoiser_engine = engine;
+                                        overload.reset();
+                                        pipeline.apply_command(&cmd);
+                                        record_command(&mut persist.replay, &cmd);
+                                    }
+                                    EngineCommand::RefreshDevices => {
+                                        if let Ok(inv) = enumerate_devices() {
+                                            inventory = inv;
+                                            update_virtual_capture_watch(
+                                                &inventory,
+                                                &session_id_handle,
+                                            );
+                                            let _ = event_tx.try_send(EngineEvent::DevicesUpdated(
+                                                inventory.clone(),
+                                            ));
+                                            needs_rebuild = true;
+                                            failed_attempts = 0;
+                                        }
+                                    }
+                                    other => {
+                                        pipeline.apply_command(&other);
+                                        record_command(&mut persist.replay, &other);
                                     }
                                 }
-                                pipeline.apply_command(&cmd);
                             }
-                            EngineCommand::RefreshDevices => {
+
+                            if let Ok(df) = df_rx.try_recv()
+                                && let Some(old) = pipeline.install_deep_filter(df)
+                            {
+                                let _ = drop_tx.try_send(old);
+                            }
+
+                            let mut hotplug_fired = false;
+                            while hotplug_rx.try_recv().is_ok() {
+                                hotplug_fired = true;
+                            }
+                            if hotplug_fired {
+                                failed_attempts = 0;
                                 if let Ok(inv) = enumerate_devices() {
+                                    if let Some(cap) = capture.as_ref()
+                                        && format_changed(
+                                            inventory.find_capture(&cap.device_id),
+                                            inv.find_capture(&cap.device_id),
+                                        )
+                                    {
+                                        capture = None;
+                                        frame_fifo.clear();
+                                    }
+                                    if let Some(virt) = virtual_render.as_ref()
+                                        && format_changed(
+                                            inventory.find_render(&virt.device_id),
+                                            inv.find_render(&virt.device_id),
+                                        )
+                                    {
+                                        virtual_render = None;
+                                    }
+                                    if let Some(mon) = monitor_render.as_ref()
+                                        && format_changed(
+                                            inventory.find_render(&mon.device_id),
+                                            inv.find_render(&mon.device_id),
+                                        )
+                                    {
+                                        monitor_render = None;
+                                    }
                                     inventory = inv;
                                     update_virtual_capture_watch(&inventory, &session_id_handle);
-                                    let _ = event_tx.try_send(EngineEvent::DevicesUpdated(
-                                        inventory.clone(),
-                                    ));
-                                    needs_rebuild = true;
+                                    let _ = event_tx
+                                        .try_send(EngineEvent::DevicesUpdated(inventory.clone()));
                                 }
+                                needs_rebuild = true;
                             }
-                            other => {
-                                pipeline.apply_command(&other);
+
+                            while let Ok(kind) = stream_err_rx.try_recv() {
+                                match kind {
+                                    StreamKind::Capture => {
+                                        capture = None;
+                                        frame_fifo.clear();
+                                    }
+                                    StreamKind::Virtual => virtual_render = None,
+                                    StreamKind::Monitor => monitor_render = None,
+                                }
+                                needs_rebuild = true;
+                                failed_attempts = 0;
                             }
-                        }
-                    }
 
-                    if let Ok(df) = df_rx.try_recv()
-                        && let Some(old) = pipeline.install_deep_filter(df)
-                    {
-                        let _ = drop_tx.try_send(old);
-                    }
-
-                    let mut hotplug_fired = false;
-                    while hotplug_rx.try_recv().is_ok() {
-                        hotplug_fired = true;
-                    }
-                    if hotplug_fired {
-                        if let Ok(inv) = enumerate_devices() {
-                            inventory = inv;
-                            update_virtual_capture_watch(&inventory, &session_id_handle);
-                            let _ = event_tx
-                                .try_send(EngineEvent::DevicesUpdated(inventory.clone()));
-                        }
-                        needs_rebuild = true;
-                    }
-
-                    let mut stream_err_fired = false;
-                    while stream_err_rx.try_recv().is_ok() {
-                        stream_err_fired = true;
-                    }
-                    if stream_err_fired {
-                        capture = None;
-                        virtual_render = None;
-                        monitor_render = None;
-                        frame_fifo.clear();
-                        needs_rebuild = true;
-                    }
-
-                    if (needs_rebuild
-                        || capture.is_none()
-                        || virtual_render.is_none()
-                        || (hear_myself && monitor_render.is_none()))
-                        && last_reconnect_attempt.elapsed() >= Duration::from_millis(900)
-                    {
-                        last_reconnect_attempt = Instant::now();
-                        needs_rebuild = false;
-
-                        if (capture.is_none() || virtual_render.is_none())
-                            && let Ok(fresh) = enumerate_devices()
-                            && fresh != inventory
-                        {
-                            inventory = fresh;
-                            update_virtual_capture_watch(&inventory, &session_id_handle);
-                            let _ = event_tx
-                                .try_send(EngineEvent::DevicesUpdated(inventory.clone()));
-                        }
-
-                        let resolved_cap = config
-                            .input_device_id
-                            .as_deref()
-                            .and_then(|id| inventory.find_capture(id))
-                            .or_else(|| inventory.default_physical_capture())
-                            .map(|d| d.id.clone());
-
-                        let resolved_virt = config
-                            .virtual_device_id
-                            .as_deref()
-                            .and_then(|id| inventory.find_render(id))
-                            .or_else(|| inventory.detect_virtual_sink())
-                            .map(|d| d.id.clone());
-
-                        let resolved_mon = config
-                            .monitor_device_id
-                            .as_deref()
-                            .and_then(|id| inventory.find_render(id))
-                            .or_else(|| inventory.default_monitor_render())
-                            .map(|d| d.id.clone());
-
-                        let new_status = if is_loopback_blocked(
-                            &inventory,
-                            resolved_cap.as_deref(),
-                            resolved_virt.as_deref(),
-                        ) {
-                            capture = None;
-                            virtual_render = None;
-                            RouteStatus::LoopbackBlocked
-                        } else if resolved_virt.is_none() {
-                            virtual_render = None;
-                            RouteStatus::VirtualCableMissing
-                        } else {
-                            if capture.as_ref().map(|c| c.device_id.as_str())
-                                != resolved_cap.as_deref()
+                            let now = Instant::now();
+                            if now.duration_since(last_tick) > LOOP_GAP
+                                || (capture.is_some()
+                                    && now.duration_since(last_audio) > AUDIO_STALL)
                             {
                                 capture = None;
-                                frame_fifo.clear();
-                                if let Some(cap_id) = resolved_cap.as_deref() {
-                                    let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
-                                    if let Ok((stream, rate, ch)) = start_capture(
-                                        cap_id,
-                                        config.bypass_windows_fx,
-                                        prod,
-                                        event_tx.clone(),
-                                        stream_err_tx.clone(),
-                                    ) {
-                                        if let Ok(resampler) = InputResampler::new(rate) {
-                                            telemetry.set_active_sample_rate(rate);
-                                            capture = Some(ActiveCapture {
-                                                _stream: stream,
-                                                consumer: cons,
-                                                resampler,
-                                                channels: ch as usize,
-                                                sample_rate: rate,
-                                                device_id: cap_id.to_string(),
-                                            });
-                                        } else {
-                                            stream.stop();
-                                        }
-                                    }
-                                }
-                            }
-
-                            if virtual_render.as_ref().map(|r| r.device_id.as_str())
-                                != resolved_virt.as_deref()
-                            {
                                 virtual_render = None;
-                                if let Some(virt_id) = resolved_virt.as_deref() {
-                                    let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
-                                    if let Ok((stream, rate, ch)) = start_render(
-                                        virt_id,
-                                        cons,
-                                        Arc::clone(&telemetry),
-                                        stream_err_tx.clone(),
-                                    ) {
-                                        if let Ok(resampler) = SinkResampler::new(rate) {
-                                            virtual_render = Some(ActiveRender {
-                                                _stream: stream,
-                                                producer: prod,
-                                                resampler,
-                                                drift: PiDriftController::new(
-                                                    TARGET_RENDER_FILL_FRAMES,
-                                                ),
-                                                channels: ch as usize,
-                                                device_id: virt_id.to_string(),
-                                            });
-                                        } else {
-                                            stream.stop();
-                                        }
-                                    }
-                                }
+                                monitor_render = None;
+                                frame_fifo.clear();
+                                needs_rebuild = true;
+                                failed_attempts = 0;
+                                last_audio = now;
                             }
+                            last_tick = now;
 
-                            if hear_myself {
-                                if monitor_render.as_ref().map(|r| r.device_id.as_str())
-                                    != resolved_mon.as_deref()
+                            let monitor_retry = persist.hear_myself
+                                && monitor_resolvable
+                                && monitor_render.is_none();
+                            let retry_interval = if needs_rebuild || failed_attempts <= FAST_ATTEMPTS
+                            {
+                                RETRY_FAST
+                            } else {
+                                RETRY_SLOW
+                            };
+
+                            if (needs_rebuild
+                                || capture.is_none()
+                                || virtual_render.is_none()
+                                || monitor_retry)
+                                && last_reconnect_attempt.elapsed() >= retry_interval
+                            {
+                                last_reconnect_attempt = Instant::now();
+                                needs_rebuild = false;
+
+                                if (capture.is_none() || virtual_render.is_none())
+                                    && let Ok(fresh) = enumerate_devices()
+                                    && fresh != inventory
                                 {
-                                    monitor_render = None;
-                                    if let Some(mon_id) = resolved_mon.as_deref() {
-                                        let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
-                                        if let Ok((stream, rate, ch)) = start_render(
-                                            mon_id,
-                                            cons,
-                                            Arc::clone(&telemetry),
-                                            stream_err_tx.clone(),
-                                        ) {
-                                            if let Ok(resampler) = SinkResampler::new(rate) {
-                                                monitor_render = Some(ActiveRender {
-                                                    _stream: stream,
-                                                    producer: prod,
-                                                    resampler,
-                                                    drift: PiDriftController::new(
-                                                        TARGET_RENDER_FILL_FRAMES,
-                                                    ),
-                                                    channels: ch as usize,
-                                                    device_id: mon_id.to_string(),
-                                                });
-                                            } else {
-                                                stream.stop();
+                                    inventory = fresh;
+                                    update_virtual_capture_watch(&inventory, &session_id_handle);
+                                    let _ = event_tx
+                                        .try_send(EngineEvent::DevicesUpdated(inventory.clone()));
+                                }
+
+                                let resolved_cap = inventory
+                                    .resolve_capture(persist.config.input_device_id.as_deref())
+                                    .map(|d| d.id.clone());
+                                let mic_missing = persist.config.input_device_id.is_some()
+                                    && resolved_cap.is_none();
+
+                                let resolved_virt = persist
+                                    .config
+                                    .virtual_device_id
+                                    .as_deref()
+                                    .and_then(|id| inventory.find_render(id))
+                                    .or_else(|| inventory.detect_virtual_sink())
+                                    .map(|d| d.id.clone());
+
+                                let resolved_mon = inventory
+                                    .resolve_monitor(persist.config.monitor_device_id.as_deref())
+                                    .map(|d| d.id.clone());
+                                monitor_resolvable = resolved_mon.is_some();
+
+                                let new_status = if is_loopback_blocked(
+                                    &inventory,
+                                    resolved_cap.as_deref(),
+                                    resolved_virt.as_deref(),
+                                ) {
+                                    capture = None;
+                                    virtual_render = None;
+                                    RouteStatus::LoopbackBlocked
+                                } else if resolved_virt.is_none() {
+                                    virtual_render = None;
+                                    RouteStatus::VirtualCableMissing
+                                } else {
+                                    if capture.as_ref().map(|c| c.device_id.as_str())
+                                        != resolved_cap.as_deref()
+                                    {
+                                        capture = None;
+                                        frame_fifo.clear();
+                                        if let Some(cap_id) = resolved_cap.as_deref() {
+                                            capture = build_capture(
+                                                cap_id,
+                                                persist.config.bypass_windows_fx,
+                                                &telemetry,
+                                                &event_tx,
+                                                &stream_err_tx,
+                                            );
+                                            if capture.is_some() {
+                                                last_audio = Instant::now();
                                             }
                                         }
                                     }
+
+                                    if virtual_render.as_ref().map(|r| r.device_id.as_str())
+                                        != resolved_virt.as_deref()
+                                    {
+                                        virtual_render = None;
+                                        if let Some(virt_id) = resolved_virt.as_deref() {
+                                            virtual_render = build_render(
+                                                virt_id,
+                                                StreamKind::Virtual,
+                                                &telemetry,
+                                                &stream_err_tx,
+                                            );
+                                        }
+                                    }
+
+                                    if persist.hear_myself {
+                                        if monitor_render.as_ref().map(|r| r.device_id.as_str())
+                                            != resolved_mon.as_deref()
+                                        {
+                                            monitor_render = None;
+                                            if let Some(mon_id) = resolved_mon.as_deref() {
+                                                monitor_render = build_render(
+                                                    mon_id,
+                                                    StreamKind::Monitor,
+                                                    &telemetry,
+                                                    &stream_err_tx,
+                                                );
+                                            }
+                                        }
+                                    } else {
+                                        monitor_render = None;
+                                    }
+
+                                    if capture.is_some() && virtual_render.is_some() {
+                                        RouteStatus::Active
+                                    } else if mic_missing {
+                                        RouteStatus::DeviceError(
+                                            "Microphone disconnected".to_string(),
+                                        )
+                                    } else {
+                                        RouteStatus::Reconnecting
+                                    }
+                                };
+
+                                if capture.is_some() && virtual_render.is_some() {
+                                    failed_attempts = 0;
+                                } else {
+                                    failed_attempts = failed_attempts.saturating_add(1);
                                 }
-                            } else {
-                                monitor_render = None;
+
+                                if new_status != route_status {
+                                    route_status = new_status;
+                                    status_delivered = false;
+                                }
                             }
 
-                            if capture.is_some() && virtual_render.is_some() {
-                                RouteStatus::Active
-                            } else {
-                                RouteStatus::Reconnecting
-                            }
-                        };
-
-                        if new_status != route_status {
-                            route_status = new_status;
-                            status_delivered = false;
-                        }
-                    }
-
-                    if !status_delivered
-                        && event_tx
-                            .try_send(EngineEvent::RouteStatusChanged(route_status.clone()))
-                            .is_ok()
-                    {
-                        status_delivered = true;
-                    }
-
-                    let mut processed_any = false;
-                    if let Some(cap) = capture.as_mut() {
-                        let _ = clamp_capture_overrun(
-                            &mut cap.consumer,
-                            cap.channels,
-                            MAX_CAPTURE_FRAMES,
-                        );
-                        let avail_samples = (cap.consumer.slots() / cap.channels) * cap.channels;
-                        let to_read = avail_samples.min(cap_interleaved.len() / cap.channels * cap.channels);
-                        if to_read > 0 {
-                            if let Ok(chunk) = cap.consumer.read_chunk(to_read) {
-                                let (first, second) = chunk.as_slices();
-                                let n1 = first.len();
-                                cap_interleaved[..n1].copy_from_slice(first);
-                                cap_interleaved[n1..to_read].copy_from_slice(second);
-                                chunk.commit_all();
-                            }
-                            mono_48k.clear();
-                            cap.resampler.push_interleaved(
-                                &cap_interleaved[..to_read],
-                                cap.channels,
-                                &mut mono_48k,
-                            );
-                            for &s in &mono_48k {
-                                frame_fifo.push_back(s);
-                            }
-                            telemetry.set_active_sample_rate(cap.sample_rate);
-                        }
-
-                        while frame_fifo.len() >= INTERNAL_FRAME_SAMPLES {
-                            processed_any = true;
-                            for slot in &mut in_480 {
-                                *slot = frame_fifo.pop_front().unwrap_or(0.0);
-                            }
-
-                            let start = Instant::now();
-                            pipeline.process_frame(
-                                &in_480,
-                                None,
-                                &mut out_virt_480,
-                                &mut out_mon_480,
-                                &telemetry,
-                            );
-                            let elapsed_us = start.elapsed().as_micros() as u32;
-                            telemetry.set_process_time_us(elapsed_us);
-                            telemetry
-                                .set_active_latency_ms(pipeline.active_algorithmic_latency_ms() + 15);
-
-                            if let Some(virt) = virtual_render.as_mut() {
-                                push_to_render(virt, &out_virt_480, &mut virt_interleaved);
-                            }
-                            if hear_myself
-                                && let Some(mon) = monitor_render.as_mut()
+                            if !status_delivered
+                                && event_tx
+                                    .try_send(EngineEvent::RouteStatusChanged(
+                                        route_status.clone(),
+                                    ))
+                                    .is_ok()
                             {
-                                push_to_render(mon, &out_mon_480, &mut mon_interleaved);
+                                status_delivered = true;
+                            }
+
+                            let mut processed_any = false;
+                            let mut backlog = false;
+                            if let Some(cap) = capture.as_mut() {
+                                let _ = clamp_capture_overrun(
+                                    &mut cap.consumer,
+                                    cap.channels,
+                                    MAX_CAPTURE_FRAMES,
+                                );
+                                let avail_samples =
+                                    (cap.consumer.slots() / cap.channels) * cap.channels;
+                                let to_read = avail_samples
+                                    .min(cap_interleaved.len() / cap.channels * cap.channels);
+                                if to_read > 0 {
+                                    if let Ok(chunk) = cap.consumer.read_chunk(to_read) {
+                                        let (first, second) = chunk.as_slices();
+                                        let n1 = first.len();
+                                        cap_interleaved[..n1].copy_from_slice(first);
+                                        cap_interleaved[n1..to_read].copy_from_slice(second);
+                                        chunk.commit_all();
+                                    }
+                                    mono_48k.clear();
+                                    cap.resampler.push_interleaved(
+                                        &cap_interleaved[..to_read],
+                                        cap.channels,
+                                        &mut mono_48k,
+                                    );
+                                    for &s in &mono_48k {
+                                        frame_fifo.push_back(s);
+                                    }
+                                    telemetry.set_active_sample_rate(cap.sample_rate);
+                                }
+
+                                if frame_fifo.len() > MAX_FIFO_SAMPLES {
+                                    for _ in 0..(frame_fifo.len() - KEEP_FIFO_SAMPLES) {
+                                        frame_fifo.pop_front();
+                                    }
+                                }
+
+                                let mut frames_done = 0;
+                                while frame_fifo.len() >= INTERNAL_FRAME_SAMPLES
+                                    && frames_done < MAX_FRAMES_PER_ITER
+                                {
+                                    frames_done += 1;
+                                    processed_any = true;
+                                    for slot in &mut in_480 {
+                                        *slot = frame_fifo.pop_front().unwrap_or(0.0);
+                                    }
+
+                                    let start = Instant::now();
+                                    pipeline.process_frame(
+                                        &in_480,
+                                        None,
+                                        &mut out_virt_480,
+                                        &mut out_mon_480,
+                                        &telemetry,
+                                    );
+                                    let elapsed_us = start.elapsed().as_micros() as u32;
+                                    telemetry.set_process_time_us(elapsed_us);
+                                    telemetry.set_active_latency_ms(
+                                        pipeline.active_algorithmic_latency_ms() + 15,
+                                    );
+
+                                    if persist.engine == DenoiserEngine::DeepFilterNet3
+                                        && pipeline.has_deep_filter()
+                                    {
+                                        if let Some(avg_us) = overload.record(elapsed_us)
+                                            && OverloadMeter::is_overloaded(avg_us)
+                                        {
+                                            persist.engine = DenoiserEngine::Rnnoise;
+                                            persist.config.denoiser_engine =
+                                                DenoiserEngine::Rnnoise;
+                                            let switch = EngineCommand::SetDenoiserEngine(
+                                                DenoiserEngine::Rnnoise,
+                                            );
+                                            pipeline.apply_command(&switch);
+                                            record_command(&mut persist.replay, &switch);
+                                            let _ = event_tx.try_send(
+                                                EngineEvent::DenoiserFallback {
+                                                    from: DenoiserEngine::DeepFilterNet3,
+                                                    to: DenoiserEngine::Rnnoise,
+                                                    reason: format!(
+                                                        "average {avg_us} us per 10 ms frame"
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    } else {
+                                        overload.reset();
+                                    }
+
+                                    if let Some(virt) = virtual_render.as_mut() {
+                                        push_to_render(virt, &out_virt_480, &mut virt_interleaved);
+                                    }
+                                    if persist.hear_myself
+                                        && let Some(mon) = monitor_render.as_mut()
+                                    {
+                                        push_to_render(mon, &out_mon_480, &mut mon_interleaved);
+                                    }
+                                }
+                                backlog = frame_fifo.len() >= INTERNAL_FRAME_SAMPLES;
+                            }
+
+                            if processed_any {
+                                last_audio = Instant::now();
+                            }
+
+                            if backlog {
+                                thread::yield_now();
+                            } else if !processed_any {
+                                thread::sleep(Duration::from_millis(2));
                             }
                         }
-                    }
+                    }));
 
-                    if !processed_any {
-                        thread::sleep(Duration::from_millis(2));
+                    match outcome {
+                        Ok(()) => return,
+                        Err(_) => {
+                            if panic_guard.record(Instant::now()) {
+                                let _ = event_tx.try_send(EngineEvent::RouteStatusChanged(
+                                    RouteStatus::DeviceError(
+                                        "Audio engine stopped after repeated internal errors"
+                                            .to_string(),
+                                    ),
+                                ));
+                                while let Ok(cmd) = cmd_rx.recv() {
+                                    if matches!(cmd, EngineCommand::Shutdown) {
+                                        break;
+                                    }
+                                }
+                                return;
+                            }
+                            let _ = event_tx.try_send(EngineEvent::RouteStatusChanged(
+                                RouteStatus::DeviceError(
+                                    "Audio engine restarted after an internal error".to_string(),
+                                ),
+                            ));
+                            spawn_loader();
+                            while stream_err_rx.try_recv().is_ok() {}
+                            thread::sleep(Duration::from_millis(250));
+                        }
                     }
                 }
             })?;
@@ -627,7 +902,18 @@ mod windows_runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voise_core::{AudioDeviceInfo, DeviceKind};
+    use voise_core::{DeviceKind, EqParams, MixerGains};
+
+    fn dev(id: &str, rate: u32, channels: u16) -> AudioDeviceInfo {
+        AudioDeviceInfo {
+            id: id.into(),
+            name: id.into(),
+            kind: DeviceKind::Render,
+            sample_rate: rate,
+            channels,
+            is_default: false,
+        }
+    }
 
     #[test]
     fn pi_drift_controller_tracks_direction_and_clamps() {
@@ -693,5 +979,69 @@ mod tests {
 
         assert!(is_loopback_blocked(&inv, Some("cable-out"), Some("cable-in")));
         assert!(!is_loopback_blocked(&inv, Some("mic"), Some("cable-in")));
+    }
+
+    #[test]
+    fn record_command_keeps_only_latest_per_variant() {
+        let mut replay = Vec::new();
+        record_command(&mut replay, &EngineCommand::SetMuted(true));
+        record_command(&mut replay, &EngineCommand::SetEnginePower(false));
+        record_command(&mut replay, &EngineCommand::SetMuted(false));
+        record_command(&mut replay, &EngineCommand::SetEq(EqParams::flat()));
+        record_command(
+            &mut replay,
+            &EngineCommand::SetMixerGains(MixerGains::default()),
+        );
+        record_command(&mut replay, &EngineCommand::SetEq(EqParams::clean_mic()));
+        assert_eq!(replay.len(), 4);
+        assert!(replay.contains(&EngineCommand::SetMuted(false)));
+        assert!(!replay.contains(&EngineCommand::SetMuted(true)));
+        assert!(replay.contains(&EngineCommand::SetEq(EqParams::clean_mic())));
+    }
+
+    #[test]
+    fn format_change_detection_ignores_missing_and_default_flag() {
+        let a = dev("x", 48_000, 2);
+        let mut a_default = a.clone();
+        a_default.is_default = true;
+        assert!(!format_changed(Some(&a), Some(&a_default)));
+        assert!(format_changed(Some(&a), Some(&dev("x", 44_100, 2))));
+        assert!(format_changed(Some(&a), Some(&dev("x", 48_000, 1))));
+        assert!(!format_changed(Some(&a), None));
+        assert!(!format_changed(None, Some(&a)));
+    }
+
+    #[test]
+    fn overload_meter_reports_average_per_window() {
+        let mut meter = OverloadMeter::default();
+        for _ in 0..(DF_WINDOW_FRAMES - 1) {
+            assert!(meter.record(9000).is_none());
+        }
+        let avg = meter.record(9000).expect("window complete");
+        assert_eq!(avg, 9000);
+        assert!(OverloadMeter::is_overloaded(avg));
+
+        for _ in 0..(DF_WINDOW_FRAMES - 1) {
+            assert!(meter.record(3000).is_none());
+        }
+        let avg = meter.record(3000).expect("second window");
+        assert_eq!(avg, 3000);
+        assert!(!OverloadMeter::is_overloaded(avg));
+        assert!(!OverloadMeter::is_overloaded(7000));
+        assert!(OverloadMeter::is_overloaded(7001));
+    }
+
+    #[test]
+    fn panic_guard_gives_up_after_three_within_window() {
+        let mut guard = PanicGuard::default();
+        let t0 = Instant::now();
+        assert!(!guard.record(t0));
+        assert!(!guard.record(t0 + Duration::from_secs(2)));
+        assert!(guard.record(t0 + Duration::from_secs(4)));
+
+        let mut spaced = PanicGuard::default();
+        assert!(!spaced.record(t0));
+        assert!(!spaced.record(t0 + Duration::from_secs(11)));
+        assert!(!spaced.record(t0 + Duration::from_secs(22)));
     }
 }

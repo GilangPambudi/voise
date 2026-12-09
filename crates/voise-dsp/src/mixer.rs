@@ -142,7 +142,10 @@ impl MixerGraph {
         for i in 0..INTERNAL_FRAME_SAMPLES {
             let mute_g = self.mute_ramp.next_sample();
             let voice = voice_48k_mono[i] * mute_g;
-            let sfx = sfx_48k_mono.map_or(0.0, |buf| buf[i]);
+            let sfx = sfx_48k_mono
+                .map_or(0.0, |buf| buf[i])
+                .clamp(-4.0, 4.0);
+            let sfx = if sfx.is_finite() { sfx } else { 0.0 };
 
             let vv = self.voice_virtual.next_sample();
             let vm = self.voice_monitor.next_sample();

@@ -4,7 +4,7 @@ use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
@@ -58,6 +58,29 @@ impl IMMNotificationClient_Impl for NotificationClient_Impl {
     }
 }
 
+const DEBOUNCE_QUIET_MS: u64 = 300;
+const DEBOUNCE_MAX: Duration = Duration::from_secs(2);
+const RETRY_REGISTER_MS: u64 = 2000;
+
+fn try_register(dirty: &Arc<AtomicBool>) -> Option<(IMMDeviceEnumerator, IMMNotificationClient)> {
+    let enumerator: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+    let client: IMMNotificationClient = NotificationClient {
+        dirty: Arc::clone(dirty),
+    }
+    .into();
+    unsafe { enumerator.RegisterEndpointNotificationCallback(&client) }.ok()?;
+    Some((enumerator, client))
+}
+
+fn sleep_unless_stopped(stop: &AtomicBool, total_ms: u64) {
+    let mut slept = 0;
+    while slept < total_ms && !stop.load(Ordering::Acquire) {
+        thread::sleep(Duration::from_millis(100));
+        slept += 100;
+    }
+}
+
 pub struct HotplugWatcher {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -72,26 +95,33 @@ impl HotplugWatcher {
             .name("voise-hotplug".to_string())
             .spawn(move || {
                 let _com = ComGuard::new_mta();
-                let enumerator: IMMDeviceEnumerator =
-                    match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
-                        Ok(e) => e,
-                        Err(_) => return,
-                    };
-
                 let dirty = Arc::new(AtomicBool::new(false));
-                let client: IMMNotificationClient = NotificationClient {
-                    dirty: Arc::clone(&dirty),
-                }
-                .into();
-
-                if unsafe { enumerator.RegisterEndpointNotificationCallback(&client) }.is_err() {
-                    return;
-                }
+                let mut registered: Option<(IMMDeviceEnumerator, IMMNotificationClient)> = None;
 
                 while !stop_flag.load(Ordering::Acquire) {
+                    if registered.is_none() {
+                        registered = try_register(&dirty);
+                        if registered.is_none() {
+                            sleep_unless_stopped(&stop_flag, RETRY_REGISTER_MS);
+                            continue;
+                        }
+                        dirty.store(true, Ordering::Release);
+                    }
+
                     if dirty.swap(false, Ordering::AcqRel) {
-                        thread::sleep(Duration::from_millis(250));
-                        dirty.store(false, Ordering::Release);
+                        let started = Instant::now();
+                        let mut quiet_ms = 0u64;
+                        while quiet_ms < DEBOUNCE_QUIET_MS
+                            && started.elapsed() < DEBOUNCE_MAX
+                            && !stop_flag.load(Ordering::Acquire)
+                        {
+                            thread::sleep(Duration::from_millis(50));
+                            if dirty.swap(false, Ordering::AcqRel) {
+                                quiet_ms = 0;
+                            } else {
+                                quiet_ms += 50;
+                            }
+                        }
                         if !stop_flag.load(Ordering::Acquire) {
                             let _ = notify_tx.try_send(());
                         }
@@ -100,7 +130,10 @@ impl HotplugWatcher {
                     }
                 }
 
-                let _ = unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
+                if let Some((enumerator, client)) = registered {
+                    let _ =
+                        unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
+                }
             })?;
 
         Ok(Self {

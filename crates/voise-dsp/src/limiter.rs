@@ -25,6 +25,9 @@ impl Default for SoftLimiter {
 impl SoftLimiter {
     #[inline]
     pub fn process_sample(&self, x: f32) -> f32 {
+        if !x.is_finite() {
+            return 0.0;
+        }
         let abs_x = x.abs();
         if abs_x <= self.threshold {
             return x;
@@ -62,5 +65,19 @@ mod tests {
         for sample in loud {
             assert!(sample.abs() <= ceiling + 1e-6);
         }
+    }
+
+    #[test]
+    fn limiter_maps_non_finite_input_to_silence() {
+        let limiter = SoftLimiter::default();
+        assert_eq!(limiter.process_sample(f32::NAN), 0.0);
+        assert_eq!(limiter.process_sample(f32::INFINITY), 0.0);
+        assert_eq!(limiter.process_sample(f32::NEG_INFINITY), 0.0);
+
+        let mut frame = [0.1_f32; INTERNAL_FRAME_SAMPLES];
+        frame[3] = f32::NAN;
+        limiter.process_frame(&mut frame);
+        assert_eq!(frame[3], 0.0);
+        assert!(frame.iter().all(|s| s.is_finite()));
     }
 }

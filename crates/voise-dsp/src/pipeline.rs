@@ -64,8 +64,10 @@ pub struct VoicePipeline {
     eq: VocalEq,
     limiter: SoftLimiter,
     mixer: MixerGraph,
+    last_power: bool,
     work_buf: [f32; INTERNAL_FRAME_SAMPLES],
     denoised_buf: [f32; INTERNAL_FRAME_SAMPLES],
+    blend_buf: [f32; INTERNAL_FRAME_SAMPLES],
 }
 
 impl VoicePipeline {
@@ -92,8 +94,10 @@ impl VoicePipeline {
             eq: VocalEq::new(active_eq),
             limiter: SoftLimiter::default(),
             mixer: MixerGraph::new(cfg.mixer, false, false),
+            last_power: cfg.engine_power,
             work_buf: [0.0; INTERNAL_FRAME_SAMPLES],
             denoised_buf: [0.0; INTERNAL_FRAME_SAMPLES],
+            blend_buf: [0.0; INTERNAL_FRAME_SAMPLES],
         }
     }
 
@@ -220,6 +224,7 @@ impl VoicePipeline {
         let mut in_sq = 0.0_f32;
         let mut in_peak = 0.0_f32;
         for (dst, &src) in self.work_buf.iter_mut().zip(input_48k_mono.iter()) {
+            let src = if src.is_finite() { src } else { 0.0 };
             let gained = src * self.input_gain.next_sample();
             *dst = gained;
             in_sq += gained * gained;
@@ -236,17 +241,44 @@ impl VoicePipeline {
             telemetry.set_input_levels(in_rms, in_peak);
         }
 
-        if self.engine_power {
+        let power_changed = self.engine_power != self.last_power;
+
+        if self.engine_power || power_changed {
             self.denoiser
                 .process_frame(&self.work_buf, &mut self.denoised_buf);
             self.noise_gate.process_frame(&mut self.denoised_buf);
             self.eq.process_frame(&mut self.denoised_buf);
 
+            if self.denoised_buf.iter().any(|s| !s.is_finite()) {
+                self.denoised_buf.fill(0.0);
+                self.denoiser.reset();
+                self.noise_gate.reset();
+                self.eq.reset();
+            }
+
             for sample in self.denoised_buf.iter_mut() {
                 *sample *= self.voice_volume.next_sample();
             }
-            self.limiter.process_frame(&mut self.denoised_buf);
+        }
 
+        if power_changed {
+            let step = 1.0 / INTERNAL_FRAME_SAMPLES as f32;
+            for i in 0..INTERNAL_FRAME_SAMPLES {
+                let t = (i + 1) as f32 * step;
+                let (wet_gain, dry_gain) = if self.engine_power {
+                    (t, 1.0 - t)
+                } else {
+                    (1.0 - t, t)
+                };
+                self.blend_buf[i] = self.denoised_buf[i] * wet_gain + self.work_buf[i] * dry_gain;
+            }
+            self.mixer.process_frame(
+                &self.blend_buf,
+                sfx_48k_mono,
+                out_virtual_48k_mono,
+                out_monitor_48k_mono,
+            );
+        } else if self.engine_power {
             self.mixer.process_frame(
                 &self.denoised_buf,
                 sfx_48k_mono,
@@ -263,6 +295,10 @@ impl VoicePipeline {
                 out_monitor_48k_mono,
             );
         }
+        self.last_power = self.engine_power;
+
+        self.limiter.process_frame(out_virtual_48k_mono);
+        self.limiter.process_frame(out_monitor_48k_mono);
 
         let out_sq: f32 = out_virtual_48k_mono.iter().map(|s| s * s).sum();
         let out_rms = (out_sq / INTERNAL_FRAME_SAMPLES as f32).sqrt();
@@ -318,6 +354,87 @@ mod tests {
         let snap_muted = tel.snapshot();
         assert_eq!(snap_muted.input_rms, 0.0);
         assert_eq!(snap_muted.input_peak, 0.0);
+    }
+
+    #[test]
+    fn power_off_path_is_limited_on_both_buses() {
+        let cfg = VoiseConfig {
+            engine_power: false,
+            mixer: MixerGains {
+                mic_input: 150.0,
+                ..MixerGains::default()
+            },
+            ..VoiseConfig::default()
+        };
+        let mut pipeline = VoicePipeline::new(&cfg);
+        pipeline.apply_command(&EngineCommand::SetHearMyself(true));
+        let tel = AtomicTelemetry::new();
+
+        let input = [0.95_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_v = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_m = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        for _ in 0..30 {
+            pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        }
+        let ceiling = 10.0_f32.powf(-0.5 / 20.0);
+        assert!(out_v.iter().all(|s| s.abs() <= ceiling + 1e-6));
+        assert!(out_m.iter().all(|s| s.abs() <= ceiling + 1e-6));
+        assert!(out_v[0] > 0.9);
+    }
+
+    #[test]
+    fn nan_input_never_reaches_outputs_in_either_power_state() {
+        for power in [true, false] {
+            let cfg = VoiseConfig {
+                engine_power: power,
+                ..VoiseConfig::default()
+            };
+            let mut pipeline = VoicePipeline::new(&cfg);
+            let tel = AtomicTelemetry::new();
+            let mut out_v = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+            let mut out_m = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+
+            let mut bad = [0.3_f32; INTERNAL_FRAME_SAMPLES];
+            bad[10] = f32::NAN;
+            bad[11] = f32::INFINITY;
+            bad[12] = f32::NEG_INFINITY;
+            pipeline.process_frame(&bad, None, &mut out_v, &mut out_m, &tel);
+            assert!(out_v.iter().all(|s| s.is_finite() && s.abs() < 1.0));
+            assert!(out_m.iter().all(|s| s.is_finite()));
+
+            let good = [0.3_f32; INTERNAL_FRAME_SAMPLES];
+            for _ in 0..20 {
+                pipeline.process_frame(&good, None, &mut out_v, &mut out_m, &tel);
+            }
+            assert!(out_v.iter().all(|s| s.is_finite()));
+            assert!(tel.snapshot().input_rms.is_finite());
+        }
+    }
+
+    #[test]
+    fn toggling_power_crossfades_without_a_step() {
+        let cfg = VoiseConfig {
+            engine_power: false,
+            noise_reduction_enabled: false,
+            ..VoiseConfig::default()
+        };
+        let mut pipeline = VoicePipeline::new(&cfg);
+        let tel = AtomicTelemetry::new();
+        let mut out_v = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_m = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+
+        let input = [0.2_f32; INTERNAL_FRAME_SAMPLES];
+        for _ in 0..10 {
+            pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        }
+        pipeline.apply_command(&EngineCommand::SetEnginePower(true));
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert!(out_v.iter().all(|s| s.is_finite()));
+        let max_step = out_v
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(max_step < 0.05);
     }
 
     #[test]

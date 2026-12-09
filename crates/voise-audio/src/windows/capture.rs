@@ -1,10 +1,11 @@
 use crate::error::AudioError;
-use crate::windows::{ComGuard, MmcssGuard};
+use crate::windows::{ComGuard, MmcssGuard, STREAM_WATCHDOG_MS, StreamKind};
 use crossbeam_channel::Sender;
 use std::mem::size_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 use voise_core::EngineEvent;
 use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 use windows::Win32::Foundation::FALSE;
@@ -42,7 +43,7 @@ pub fn start_capture(
     bypass_windows_fx: bool,
     mut producer: rtrb::Producer<f32>,
     event_tx: Sender<EngineEvent>,
-    error_tx: Sender<()>,
+    error_tx: Sender<StreamKind>,
 ) -> Result<(CaptureStream, u32, u16), AudioError> {
     let device_id = device_id.to_string();
     let stop = Arc::new(AtomicBool::new(false));
@@ -139,10 +140,17 @@ pub fn start_capture(
             let _ = sample_rate;
             let ch = channels as usize;
 
+            let mut last_event = Instant::now();
+
             while !stop_flag.load(Ordering::Acquire) {
                 if event_handle.wait_for_event(200).is_err() {
+                    if last_event.elapsed().as_millis() > STREAM_WATCHDOG_MS {
+                        let _ = error_tx.try_send(StreamKind::Capture);
+                        return;
+                    }
                     continue;
                 }
+                last_event = Instant::now();
                 if stop_flag.load(Ordering::Acquire) {
                     break;
                 }
@@ -150,7 +158,7 @@ pub fn start_capture(
                     let packet_frames = match unsafe { capture_com.GetNextPacketSize() } {
                         Ok(n) => n,
                         Err(_) => {
-                            let _ = error_tx.try_send(());
+                            let _ = error_tx.try_send(StreamKind::Capture);
                             return;
                         }
                     };
@@ -171,7 +179,7 @@ pub fn start_capture(
                     }
                     .is_err()
                     {
-                        let _ = error_tx.try_send(());
+                        let _ = error_tx.try_send(StreamKind::Capture);
                         return;
                     }
 
@@ -203,7 +211,7 @@ pub fn start_capture(
                     }
 
                     if unsafe { capture_com.ReleaseBuffer(num_frames) }.is_err() {
-                        let _ = error_tx.try_send(());
+                        let _ = error_tx.try_send(StreamKind::Capture);
                         return;
                     }
                 }

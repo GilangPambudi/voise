@@ -182,6 +182,28 @@ mod tests {
     }
 
     #[test]
+    fn nan_values_in_config_are_sanitized_on_load() {
+        let dir = std::env::temp_dir().join(format!("voise_cfg_nan_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(
+            &path,
+            "[mixer]\nmic_input = nan\n\n[noise_gate]\nthreshold_db = nan\n\n[clean_mic_eq]\nmid = inf\n",
+        )
+        .expect("write nan toml");
+
+        let loaded = VoiseConfig::load_from_path(&path);
+        assert!(loaded.recovered_from_corrupt.is_none());
+        let cfg = loaded.config;
+        assert!(cfg.mixer.mic_input.is_finite());
+        assert!(cfg.noise_gate.threshold_db.is_finite());
+        assert!(cfg.clean_mic_eq.mid.is_finite());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn corrupt_toml_falls_back_and_creates_backup() {
         let dir = std::env::temp_dir().join(format!("voise_cfg_bad_{}", std::process::id()));
         let path = dir.join("config.toml");

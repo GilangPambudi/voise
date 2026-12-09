@@ -70,9 +70,15 @@ impl NoiseGate {
 
     pub fn process_frame(&mut self, samples: &mut [f32; INTERNAL_FRAME_SAMPLES]) {
         for sample in samples.iter_mut() {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
             let sq = *sample * *sample;
             self.rms_sq_smoothed =
                 self.rms_coeff * self.rms_sq_smoothed + (1.0 - self.rms_coeff) * sq;
+            if !self.rms_sq_smoothed.is_finite() || !self.envelope.is_finite() {
+                self.reset();
+            }
 
             if !self.enabled {
                 self.envelope = self.attack_coeff * self.envelope + (1.0 - self.attack_coeff);
@@ -158,6 +164,48 @@ mod tests {
         let loud_out_rms =
             (loud_frame.iter().map(|s| s * s).sum::<f32>() / INTERNAL_FRAME_SAMPLES as f32).sqrt();
         assert!(loud_out_rms > loud_amp * 0.9);
+    }
+
+    #[test]
+    fn noise_gate_survives_nan_input_and_recovers() {
+        let mut gate = NoiseGate::new(NoiseGateParams {
+            enabled: true,
+            threshold_db: -40.0,
+        });
+
+        let mut poisoned = [f32::NAN; INTERNAL_FRAME_SAMPLES];
+        gate.process_frame(&mut poisoned);
+        assert!(poisoned.iter().all(|s| s.is_finite()));
+
+        let loud_amp = 10.0_f32.powf(-20.0 / 20.0);
+        let mut frame = [loud_amp; INTERNAL_FRAME_SAMPLES];
+        for _ in 0..5 {
+            frame.fill(loud_amp);
+            gate.process_frame(&mut frame);
+        }
+        let out_rms =
+            (frame.iter().map(|s| s * s).sum::<f32>() / INTERNAL_FRAME_SAMPLES as f32).sqrt();
+        assert!(out_rms.is_finite());
+        assert!(out_rms > loud_amp * 0.9);
+    }
+
+    #[test]
+    fn noise_gate_resets_latched_non_finite_state() {
+        let mut gate = NoiseGate::new(NoiseGateParams {
+            enabled: true,
+            threshold_db: -40.0,
+        });
+        gate.rms_sq_smoothed = f32::NAN;
+        gate.envelope = f32::NAN;
+
+        let loud_amp = 10.0_f32.powf(-20.0 / 20.0);
+        let mut frame = [loud_amp; INTERNAL_FRAME_SAMPLES];
+        for _ in 0..5 {
+            frame.fill(loud_amp);
+            gate.process_frame(&mut frame);
+        }
+        assert!(frame.iter().all(|s| s.is_finite()));
+        assert!(frame[INTERNAL_FRAME_SAMPLES - 1] > loud_amp * 0.9);
     }
 
     #[test]
