@@ -186,6 +186,11 @@ fn run_elevated_rename(_endpoint_id: &str, _name: &str) -> Result<u32, String> {
     Err("unsupported platform".to_owned())
 }
 
+fn logs_dir() -> Option<std::path::PathBuf> {
+    let dirs = ProjectDirs::from("dev", "pambudi", "Voise")?;
+    Some(dirs.data_local_dir().join("logs"))
+}
+
 fn init_logging() {
     let Some(dirs) = ProjectDirs::from("dev", "pambudi", "Voise") else {
         return;
@@ -453,6 +458,10 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 if let Ok(mut guard) = args.shared_shortcuts.write() {
                                     *guard = config.shortcuts.clone();
                                 }
+                                info!(
+                                    "hotkey map updated: {} bindings",
+                                    config.shortcuts.bindings.len()
+                                );
                                 sync_tray(&config, muted);
                                 persist_config(&config);
                             }
@@ -476,6 +485,15 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 memory::trim_allocator();
                                 args.telemetry.set_working_set_mb(memory::working_set_mb());
                                 egui_ctx.request_repaint();
+                            }
+                            UiOutboundAction::StartDiagnosticCapture => {
+                                if let Some(dir) = logs_dir() {
+                                    send_audio(EngineCommand::StartDiagnosticCapture {
+                                        dir: dir.to_string_lossy().into_owned(),
+                                    });
+                                } else {
+                                    warn!("diagnostic capture skipped: no logs folder");
+                                }
                             }
                             UiOutboundAction::RenameVirtualMic { endpoint_id } => {
                                 if rename_in_flight {

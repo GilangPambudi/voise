@@ -209,6 +209,18 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         );
                     }
                 }
+
+                subtle_divider(ui, &tokens, inner_w);
+                if ghost_button(ui, &tokens, "Record 10 s test") {
+                    state.send_action(UiOutboundAction::StartDiagnosticCapture);
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Saves raw mic, Voise output and Voicemod output (if running) to the logs folder.",
+                    )
+                    .font(font_regular(12.5))
+                    .color(tokens.muted),
+                );
             });
         },
     );

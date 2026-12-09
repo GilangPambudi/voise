@@ -30,6 +30,7 @@ pub enum UiOutboundAction {
     RequestQuit,
     RefreshStats,
     RenameVirtualMic { endpoint_id: String },
+    StartDiagnosticCapture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +227,9 @@ impl UiState {
                     self.connected_apps = apps;
                 }
                 EngineEvent::RawModeFallbackNotice(msg) => {
+                    self.raw_fallback_notice = Some(msg);
+                }
+                EngineEvent::DiagnosticFinished(msg) => {
                     self.raw_fallback_notice = Some(msg);
                 }
                 EngineEvent::DenoiserFallback { from, to, .. } => {

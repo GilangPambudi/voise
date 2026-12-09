@@ -206,6 +206,7 @@ impl Drop for AudioEngineHandle {
 #[cfg(target_os = "windows")]
 mod windows_runner {
     use super::*;
+    use crate::diagnostic::{DiagnosticSession, StreamInfo};
     use crate::windows::capture::{CaptureStream, start_capture};
     use crate::windows::hotplug::HotplugWatcher;
     use crate::windows::render::{RenderStream, start_render};
@@ -252,6 +253,158 @@ mod windows_runner {
         hear_myself: bool,
         engine: DenoiserEngine,
         replay: Vec<EngineCommand>,
+    }
+
+    struct ReferenceCapture {
+        _stream: CaptureStream,
+        consumer: rtrb::Consumer<f32>,
+        channels: usize,
+        scratch: Vec<f32>,
+    }
+
+    impl ReferenceCapture {
+        fn drain_into(&mut self, session: &mut DiagnosticSession) {
+            let ch = self.channels.max(1);
+            let avail = (self.consumer.slots() / ch) * ch;
+            let n = avail.min(self.scratch.len() / ch * ch);
+            if n == 0 {
+                return;
+            }
+            if let Ok(chunk) = self.consumer.read_chunk(n) {
+                let (first, second) = chunk.as_slices();
+                let n1 = first.len();
+                self.scratch[..n1].copy_from_slice(first);
+                self.scratch[n1..n].copy_from_slice(second);
+                chunk.commit_all();
+                session.push_reference(&self.scratch[..n]);
+            }
+        }
+    }
+
+    struct ActiveDiagnostic {
+        session: DiagnosticSession,
+        reference: Option<ReferenceCapture>,
+    }
+
+    fn begin_diagnostic(
+        dir: &str,
+        cap: &ActiveCapture,
+        inventory: &DeviceInventory,
+    ) -> ActiveDiagnostic {
+        let started = Instant::now();
+        let raw_name = inventory
+            .find_capture(&cap.device_id)
+            .map_or_else(|| cap.device_id.clone(), |d| d.name.clone());
+        let raw_info = StreamInfo::new(
+            "raw mic capture (diag_raw.wav)",
+            raw_name,
+            cap.device_id.clone(),
+            cap.sample_rate,
+            cap.channels as u16,
+            0,
+        );
+
+        let voicemod = inventory
+            .capture
+            .iter()
+            .find(|d| d.name.to_lowercase().contains("voicemod"));
+        let mut reference = None;
+        let mut reference_info = None;
+        let mut note = String::new();
+        match voicemod {
+            None => {
+                note.push_str(
+                    "No capture endpoint with \"Voicemod\" in its name was found; reference recording skipped.",
+                );
+            }
+            Some(dev) => {
+                let (prod, cons) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
+                let (ref_event_tx, _ref_event_rx) = crossbeam_channel::bounded::<EngineEvent>(4);
+                let (ref_err_tx, _ref_err_rx) = crossbeam_channel::bounded::<StreamKind>(4);
+                match start_capture(&dev.id, false, prod, ref_event_tx, ref_err_tx) {
+                    Ok((stream, rate, ch)) => {
+                        reference_info = Some(StreamInfo::new(
+                            "voicemod reference capture (diag_ref_voicemod.wav)",
+                            dev.name.clone(),
+                            dev.id.clone(),
+                            rate,
+                            ch,
+                            started.elapsed().as_millis(),
+                        ));
+                        reference = Some(ReferenceCapture {
+                            _stream: stream,
+                            consumer: cons,
+                            channels: usize::from(ch),
+                            scratch: vec![0.0_f32; 8192],
+                        });
+                    }
+                    Err(err) => {
+                        note.push_str(&format!(
+                            "Voicemod endpoint \"{}\" could not be opened: {err}",
+                            dev.name
+                        ));
+                    }
+                }
+            }
+        }
+
+        ActiveDiagnostic {
+            session: DiagnosticSession::new(
+                std::path::PathBuf::from(dir),
+                started,
+                raw_info,
+                reference_info,
+                note,
+            ),
+            reference,
+        }
+    }
+
+    fn diagnostic_header(
+        persist: &Persist,
+        telemetry: &AtomicTelemetry,
+        pipeline: &VoicePipeline,
+    ) -> String {
+        let snap = telemetry.snapshot();
+        let mut text = String::new();
+        text.push_str(&format!(
+            "denoiser engine (selected): {}\ndeep filter loaded: {}\nxrun count: {}\nactive capture sample rate: {}\nactive latency ms: {}\n\n",
+            persist.engine.display_name(),
+            pipeline.has_deep_filter(),
+            snap.xrun_count,
+            snap.active_sample_rate,
+            snap.active_latency_ms,
+        ));
+        text.push_str(&format!("config at engine start:\n{:#?}\n\n", persist.config));
+        text.push_str("runtime commands (latest of each kind, includes sliders):\n");
+        for cmd in &persist.replay {
+            text.push_str(&format!("{cmd:?}\n"));
+        }
+        text
+    }
+
+    fn finish_diagnostic(
+        diag: ActiveDiagnostic,
+        header: String,
+        event_tx: &Sender<EngineEvent>,
+    ) {
+        let ActiveDiagnostic { session, reference } = diag;
+        drop(reference);
+        let events = event_tx.clone();
+        let spawned = thread::Builder::new()
+            .name("voise-diag-writer".to_string())
+            .spawn(move || {
+                let message = match session.write_all(&header) {
+                    Ok(()) => format!("Saved test recording to {}", session.dir().display()),
+                    Err(err) => format!("Test recording failed: {err}"),
+                };
+                let _ = events.try_send(EngineEvent::DiagnosticFinished(message));
+            });
+        if spawned.is_err() {
+            let _ = event_tx.try_send(EngineEvent::DiagnosticFinished(
+                "Test recording failed: could not start writer thread".to_string(),
+            ));
+        }
     }
 
     fn update_virtual_capture_watch(
@@ -415,6 +568,7 @@ mod windows_runner {
                         let mut last_audio = Instant::now();
                         let mut last_tick = Instant::now();
                         let mut overload = OverloadMeter::default();
+                        let mut diag: Option<ActiveDiagnostic> = None;
 
                         let mut cap_interleaved = vec![0.0_f32; 4096];
                         let mut mono_48k = Vec::with_capacity(4096);
@@ -489,6 +643,25 @@ mod windows_runner {
                                             ));
                                             needs_rebuild = true;
                                             failed_attempts = 0;
+                                        }
+                                    }
+                                    EngineCommand::StartDiagnosticCapture { dir } => {
+                                        if diag.is_some() {
+                                            let _ = event_tx.try_send(
+                                                EngineEvent::DiagnosticFinished(
+                                                    "A test recording is already running."
+                                                        .to_string(),
+                                                ),
+                                            );
+                                        } else if let Some(cap) = capture.as_ref() {
+                                            diag = Some(begin_diagnostic(&dir, cap, &inventory));
+                                        } else {
+                                            let _ = event_tx.try_send(
+                                                EngineEvent::DiagnosticFinished(
+                                                    "Test recording needs an active microphone."
+                                                        .to_string(),
+                                                ),
+                                            );
                                         }
                                     }
                                     other => {
@@ -718,6 +891,12 @@ mod windows_runner {
 
                             let mut processed_any = false;
                             let mut backlog = false;
+                            if let Some(active) = diag.as_mut()
+                                && let Some(reference) = active.reference.as_mut()
+                            {
+                                reference.drain_into(&mut active.session);
+                            }
+
                             if let Some(cap) = capture.as_mut() {
                                 let _ = clamp_capture_overrun(
                                     &mut cap.consumer,
@@ -735,6 +914,9 @@ mod windows_runner {
                                         cap_interleaved[..n1].copy_from_slice(first);
                                         cap_interleaved[n1..to_read].copy_from_slice(second);
                                         chunk.commit_all();
+                                    }
+                                    if let Some(active) = diag.as_mut() {
+                                        active.session.push_raw(&cap_interleaved[..to_read]);
                                     }
                                     mono_48k.clear();
                                     cap.resampler.push_interleaved(
@@ -764,6 +946,9 @@ mod windows_runner {
                                         *slot = frame_fifo.pop_front().unwrap_or(0.0);
                                     }
 
+                                    if let Some(active) = diag.as_mut() {
+                                        active.session.push_in48(&in_480);
+                                    }
                                     let start = Instant::now();
                                     pipeline.process_frame(
                                         &in_480,
@@ -773,6 +958,9 @@ mod windows_runner {
                                         &telemetry,
                                     );
                                     let elapsed_us = start.elapsed().as_micros() as u32;
+                                    if let Some(active) = diag.as_mut() {
+                                        active.session.push_out(&out_virt_480, elapsed_us);
+                                    }
                                     telemetry.set_process_time_us(elapsed_us);
                                     telemetry.set_active_latency_ms(
                                         pipeline.active_algorithmic_latency_ms() + 15,
@@ -820,6 +1008,11 @@ mod windows_runner {
 
                             if processed_any {
                                 last_audio = Instant::now();
+                            }
+
+                            if let Some(done) = diag.take_if(|d| d.session.is_done()) {
+                                let header = diagnostic_header(&persist, &telemetry, &pipeline);
+                                finish_diagnostic(done, header, &event_tx);
                             }
 
                             if backlog {

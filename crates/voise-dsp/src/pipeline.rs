@@ -202,6 +202,7 @@ impl VoicePipeline {
             | EngineCommand::SetMonitorOutputDevice(_)
             | EngineCommand::SetBypassWindowsFx(_)
             | EngineCommand::RefreshDevices
+            | EngineCommand::StartDiagnosticCapture { .. }
             | EngineCommand::Shutdown => {}
         }
     }

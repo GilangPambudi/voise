@@ -25,6 +25,9 @@ pub enum EngineCommand {
     SetEq(EqParams),
     SetMixerGains(MixerGains),
     RefreshDevices,
+    StartDiagnosticCapture {
+        dir: String,
+    },
     Shutdown,
 }
 
@@ -35,6 +38,7 @@ pub enum EngineEvent {
     DeepFilterLoadState(ModelLoadState),
     ConnectedAppsChanged(Vec<String>),
     RawModeFallbackNotice(String),
+    DiagnosticFinished(String),
     DenoiserFallback {
         from: DenoiserEngine,
         to: DenoiserEngine,
