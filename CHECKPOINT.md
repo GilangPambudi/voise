@@ -7,14 +7,14 @@
 - **Project:** Voise (*Voice Without Noise*)
 - **Workspace Root:** `D:\Github\voise`
 - **Git Branch:** `main` (`origin` = `https://github.com/GilangPambudi/voise`, public)
-- **Current Phase:** **Phase 3 — Stage 3 `apps/voise` Implemented (building `voise.exe` on GitHub Actions CI)**
+- **Current Phase:** **Phase 4 — Ready for Live Windows Hardware Testing (`voise.exe` built & downloaded)**
 - **Last Updated:** 2026-12-09
-- **Stage 2 & 3 Milestone Note (2026-12-09):** Stage 2 (`voise-core`, `voise-dsp`, `voise-audio`, `voise-ui`) passed full `windows-latest` CI (`check`, `clippy -- -D warnings`, `test`) on run `48342985104` (commit `6b853c8`). Stage 3 (`apps/voise` with `mimalloc`, single-instance mutex, rolling log, bundled Figtree & JetBrains Mono fonts, Windows Raw Input global shortcuts & Push-to-Talk, dedicated system tray thread with Pixel V Active/Muted/Bypassed icons, HKCU startup toggle, and RAM working-set telemetry) is now pushing to GitHub Actions to produce the first downloadable `voise.exe` artifact.
+- **Stage 3 Release Milestone (2026-12-09):** Full workspace (`voise-core`, `voise-dsp`, `voise-audio`, `voise-ui`, `apps/voise`) passed `cargo check`, `cargo clippy -- -D warnings`, `cargo test`, and `cargo build --release --bin voise` on GitHub Actions `windows-latest` run `48345164579` (commit `323b573`). Artifact `voise-windows-x64-323b573973799473f7f40520bd958ad86ae0f291` downloaded to `D:\Github\voise\dist\voise.exe` (`43.66 MB` standalone portable executable with embedded DeepFilterNet3 + RNNoise weights + bundled Figtree/JetBrains Mono fonts).
 - **Active Blockers:**
-  1. VB-Cable virtual audio driver is NOT installed on this Windows machine yet (`[VERIFIED]` 2026-12-09) — needed for Phase 4 live hardware testing of downloaded `voise.exe`.
+  1. VB-Cable virtual audio driver is NOT installed on this Windows machine yet (`[VERIFIED]` 2026-12-09) — required for Phase 4 system-wide virtual mic routing tests (`CABLE Input` -> `CABLE Output`). Note: `voise.exe` UI, mic meter, and settings can already launch and be inspected even before installing VB-Cable (will show the amber "Virtual cable missing" banner until VB-Cable is installed).
 - **Exact Next Action:**
-  1. Verify Stage 3 GitHub Actions CI run (`check`, `clippy`, `test`, `cargo build --release --bin voise`, and `voise-windows-x64-<sha>` artifact upload).
-  2. Guide Master through installing VB-Cable locally (`docs/SETUP_WINDOWS.md`) and downloading `voise.exe` from GitHub Actions for Phase 4 live testing with KiiP M9 & RustCord/Discord.
+  1. Master launches `D:\Github\voise\dist\voise.exe` to inspect the native UI, RAM usage in Task Manager, Dark/Light theme, and mic level meter.
+  2. Master installs VB-Cable (`docs/SETUP_WINDOWS.md`) and tests live audio routing: `KiiP M9` -> `Voise` -> `CABLE Input` -> `CABLE Output` -> RustCord / Discord, plus `RNNoise` vs `DeepFilterNet3` switching, `Hear Myself`, and Global Shortcuts (`Alt + Q`, `Q` Push-to-Talk, `LAlt + F`).
 
 ## 2. Locked Decisions Register (Do Not Drift)
 
@@ -61,8 +61,8 @@
 | **Phase 0B** | Create GitHub repo (`GilangPambudi/voise`) + initial push + verify CI | `[DONE]` | Public repo live; Actions run `48328964478` `success` (2026-12-09); local VB-Cable deferred until `voise.exe` test |
 | **Phase 1** | Cargo workspace scaffold + `voise-core` frozen contracts + crate stubs + green GitHub Actions CI run (`windows-latest`) | `[DONE]` | Run `48330480052` (`94229e7`) green (`check`, `clippy`, `test`, cache saved) (2026-12-09) |
 | **Phase 2** | Stage 2 Parallel Orchestration: `voise-dsp` + `voise-audio` + `voise-ui` | `[DONE]` | Run `48342985104` (`6b853c8`) green (`check`, `clippy -- -D warnings`, `test` across all 4 crates) (2026-12-09) |
-| **Phase 3** | `apps/voise` binary integration: Bundled Figtree/JetBrains Mono fonts, Raw Input Global Shortcuts & PTT, System Tray (Pixel V icons), `mimalloc` + Working Set telemetry, Single Instance, Startup Toggle, CI Release `voise.exe` | `[IN_PROGRESS]` | Implementing & verifying `voise.exe` release CI build (2026-12-09) |
-| **Phase 4** | Polish & Stability: Hot-plug recovery, Connected App Detection, Single Instance, Startup Toggle, 4h Soak & RAM/CPU Benchmark (<100 MB) | `[TODO]` | Pending benchmark + soak verification |
+| **Phase 3** | `apps/voise` binary integration: Bundled Figtree/JetBrains Mono fonts, Raw Input Global Shortcuts & PTT, System Tray (Pixel V icons), `mimalloc` + Working Set telemetry, Single Instance, Startup Toggle, CI Release `voise.exe` | `[DONE]` | Run `48345164579` (`323b573`) green (`check`, `clippy -- -D warnings`, `test`, release build `43.66 MB` `voise.exe` downloaded to `dist/voise.exe`) (2026-12-09) |
+| **Phase 4** | Polish & Stability: Live Windows test with VB-Cable + KiiP M9 + RustCord/Discord, Hot-plug recovery, Connected App Detection, Shortcuts/PTT live test, RAM/CPU Benchmark (<100 MB) | `[IN_PROGRESS]` | `dist/voise.exe` ready for Master's live test |
 | **Phase 5+** | Post-MVP: Soundboard (`SFX` bus + `My shortcuts`), Custom Presets, Voice Lab FX | `[DEFERRED]` | Post-v1.0 |
 
 ## 5. Frozen Crate Contracts Status
@@ -70,8 +70,8 @@
 - `crates/voise-core` — **FROZEN (verified green on CI run `48330480052`, commit `94229e7`)**
 - `crates/voise-dsp` — **FROZEN (verified green on CI run `48342985104`, commit `6b853c8`)**
 - `crates/voise-audio` — **FROZEN (verified green on CI run `48342985104`, commit `6b853c8`)**
-- `crates/voise-ui` — **Verified green on CI run `48342985104` + `HostUiSync` bridge added for Stage 3**
-- `apps/voise` — **Implemented (6 modules + 6 bundled TTF fonts, awaiting Stage 3 CI build)**
+- `crates/voise-ui` — **FROZEN (verified green on CI run `48345164579`, commit `323b573`)**
+- `apps/voise` — **FROZEN MVP v1.0 (verified green on CI run `48345164579`, `dist/voise.exe` 43.66 MB)**
 
 ## 6. Compaction & Resume Checklist
 
