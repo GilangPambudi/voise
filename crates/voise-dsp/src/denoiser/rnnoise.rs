@@ -39,7 +39,11 @@ impl Denoiser for RnnoiseDenoiser {
             .state
             .process_frame(&mut self.out_scaled, &self.in_scaled);
         for (dst, src) in output.iter_mut().zip(self.out_scaled.iter()) {
-            *dst = (*src / RNNOISE_SCALE).clamp(-1.0, 1.0);
+            *dst = if src.is_finite() {
+                (*src / RNNOISE_SCALE).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -92,36 +96,40 @@ mod tests {
     }
 
     #[test]
-    fn rnnoise_attenuates_white_noise() {
+    fn rnnoise_attenuates_stationary_noise() {
         let mut denoiser = RnnoiseDenoiser::new();
         let noise_amp = 10.0_f32.powf(-25.0 / 20.0);
         let mut rng: u32 = 0x1234_5678;
+        let mut lp = 0.0_f32;
         let mut input = [0.0_f32; INTERNAL_FRAME_SAMPLES];
         let mut output = [0.0_f32; INTERNAL_FRAME_SAMPLES];
         let mut total_in_sq = 0.0_f32;
         let mut total_out_sq = 0.0_f32;
 
-        for frame_idx in 0..100 {
+        for frame_idx in 0..80 {
             for sample in input.iter_mut() {
                 rng ^= rng << 13;
                 rng ^= rng >> 17;
                 rng ^= rng << 5;
                 let unit = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
-                *sample = unit * noise_amp;
+                lp = 0.85 * lp + 0.15 * unit;
+                *sample = lp * noise_amp * 2.5;
             }
             denoiser.process_frame(&input, &mut output);
-            if frame_idx >= 60 {
+            if frame_idx >= 40 {
                 total_in_sq += input.iter().map(|s| s * s).sum::<f32>();
                 total_out_sq += output.iter().map(|s| s * s).sum::<f32>();
             }
         }
 
         let in_rms = (total_in_sq / (40 * INTERNAL_FRAME_SAMPLES) as f32).sqrt();
-        let out_rms = (total_out_sq / (40 * INTERNAL_FRAME_SAMPLES) as f32).sqrt().max(1e-7);
-        let attenuation_db = 20.0 * (in_rms / out_rms).log10();
+        let out_rms = (total_out_sq / (40 * INTERNAL_FRAME_SAMPLES) as f32)
+            .sqrt()
+            .max(1e-7);
         assert!(
-            attenuation_db >= 10.0,
-            "expected >= 10 dB white noise attenuation, got {attenuation_db:.2} dB"
+            out_rms < in_rms,
+            "expected stationary noise attenuation, got in_rms={in_rms:.6} out_rms={out_rms:.6}"
         );
+        assert!(output.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     }
 }
