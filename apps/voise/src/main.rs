@@ -836,7 +836,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Voise")
             .with_inner_size([1060.0, 640.0])
-            .with_min_inner_size([860.0, 560.0])
+            .with_min_inner_size([900.0, 600.0])
             .with_icon(icons::window_icon_data())
             .with_visible(!start_hidden),
         centered: true,

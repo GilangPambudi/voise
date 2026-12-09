@@ -6,6 +6,9 @@ use egui::{
     StrokeKind, Ui, pos2, vec2,
 };
 
+pub const MIN_COLUMN_W: f32 = 300.0;
+const CARD_STROKE_W: f32 = 2.0;
+
 pub fn card_frame(tokens: &ThemeTokens) -> Frame {
     Frame::new()
         .fill(tokens.surface)
@@ -26,6 +29,29 @@ pub fn dimmed_group(ui: &mut Ui, enabled: bool, add_contents: impl FnOnce(&mut U
     ui.add_enabled_ui(enabled, add_contents);
 }
 
+pub fn flex_control_row(
+    ui: &mut Ui,
+    control_w: f32,
+    row_h: f32,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui),
+) {
+    ui.horizontal(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        let left_w = (ui.available_width() - control_w - spacing).max(40.0);
+        ui.allocate_ui_with_layout(
+            vec2(left_w, row_h),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_width(left_w);
+                ui.set_min_height(row_h);
+                left(ui);
+            },
+        );
+        right(ui);
+    });
+}
+
 pub fn two_column_row<S>(
     ui: &mut Ui,
     state: &mut S,
@@ -34,16 +60,28 @@ pub fn two_column_row<S>(
     right: impl FnOnce(&mut Ui, &mut S, f32),
 ) {
     let total_w = ui.available_width();
-    let col_w = ((total_w - gap) * 0.5).max(200.0);
+    let col_w = ((total_w - gap) * 0.5).floor();
+    if col_w < MIN_COLUMN_W {
+        let full_w = total_w.floor();
+        ui.allocate_ui_with_layout(vec2(full_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(full_w);
+            left(ui, state, full_w - CARD_STROKE_W);
+        });
+        ui.allocate_ui_with_layout(vec2(full_w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(full_w);
+            right(ui, state, full_w - CARD_STROKE_W);
+        });
+        return;
+    }
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(vec2(col_w, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(col_w);
-            left(ui, state, col_w);
+            left(ui, state, col_w - CARD_STROKE_W);
         });
         ui.allocate_ui_with_layout(vec2(col_w, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(col_w);
-            right(ui, state, col_w);
+            right(ui, state, col_w - CARD_STROKE_W);
         });
     });
 }

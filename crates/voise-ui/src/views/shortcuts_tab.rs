@@ -294,7 +294,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
-                ui.set_width((full_w - 24.0).max(200.0));
+                ui.set_width((full_w - 26.0).max(200.0));
                 ui.label(
                     egui::RichText::new(notice)
                         .font(font_medium(12.5))
@@ -307,7 +307,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     if state.shortcuts_sub_tab == ShortcutsSubTab::MyShortcuts {
         let full_w = ui.available_width();
         card_frame(&tokens).show(ui, |ui| {
-            ui.set_width((full_w - 32.0).max(200.0));
+            ui.set_width((full_w - 34.0).max(200.0));
             ui.label(
                 egui::RichText::new("My shortcuts")
                     .font(font_semibold(14.0))
