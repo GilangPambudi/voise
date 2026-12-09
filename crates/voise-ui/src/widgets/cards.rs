@@ -112,10 +112,8 @@ pub fn keybind_chip(
 
     let display_text = if recording {
         "Press keys... (Esc)"
-    } else if let Some(combo) = bound_label {
-        combo
     } else {
-        "Add shortcut"
+        bound_label.unwrap_or("Add shortcut")
     };
 
     let has_clear = !recording && bound_label.is_some() && enabled;

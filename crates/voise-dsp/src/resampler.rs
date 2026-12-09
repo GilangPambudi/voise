@@ -91,7 +91,7 @@ impl InputResampler {
         if channels == 1 {
             self.mono_scratch.extend_from_slice(samples);
         } else if channels == 2 {
-            for pair in samples.chunks_exact(2) {
+            for pair in samples.as_chunks::<2>().0 {
                 self.mono_scratch.push(0.5 * (pair[0] + pair[1]));
             }
         } else {
