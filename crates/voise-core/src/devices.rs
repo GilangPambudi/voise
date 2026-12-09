@@ -42,7 +42,8 @@ impl DeviceInventory {
     }
 
     fn is_multichannel_cable_name(name: &str) -> bool {
-        name.to_ascii_lowercase().contains("16 ch")
+        let lower = name.to_ascii_lowercase();
+        lower.contains("16 ch") || lower.contains("16ch")
     }
 
     pub fn is_virtual_cable_render_name(name: &str) -> bool {
