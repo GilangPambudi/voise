@@ -32,18 +32,23 @@ fn eq_slider_row(
     changed
 }
 
+pub const PANEL_WIDTH: f32 = 276.0;
+pub const PANEL_MARGIN_LEFT: i8 = 6;
+pub const PANEL_MARGIN_RIGHT: i8 = 12;
+pub const CARD_WIDTH: f32 = PANEL_WIDTH - PANEL_MARGIN_LEFT as f32 - PANEL_MARGIN_RIGHT as f32;
+
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
     Panel::right("voise_right_panel")
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(276.0)
+        .exact_size(PANEL_WIDTH)
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
                 .inner_margin(Margin {
-                    left: 6,
-                    right: 12,
+                    left: PANEL_MARGIN_LEFT,
+                    right: PANEL_MARGIN_RIGHT,
                     top: 2,
                     bottom: 12,
                 }),

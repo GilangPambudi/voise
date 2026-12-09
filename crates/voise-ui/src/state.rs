@@ -1,6 +1,7 @@
+use crate::anim::{ThemeReveal, ease_out_cubic};
 use crate::theme::{ThemeTokens, apply_theme};
 use crossbeam_channel::{Receiver, Sender};
-use egui::Context;
+use egui::{Context, Pos2};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voise_core::{
@@ -27,6 +28,7 @@ pub enum UiOutboundAction {
     SetLaunchAtStartup(bool),
     RequestHideToTray,
     RequestQuit,
+    RefreshStats,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,7 @@ pub struct UiState {
     pub meter_last_frame: Instant,
     pub content_anim_start: Instant,
     pub tokens: ThemeTokens,
+    pub theme_reveal: ThemeReveal,
 }
 
 impl UiState {
@@ -109,6 +112,7 @@ impl UiState {
             meter_last_frame: Instant::now(),
             content_anim_start: Instant::now() - Duration::from_secs(1),
             tokens,
+            theme_reveal: ThemeReveal::default(),
         }
     }
 
@@ -125,9 +129,7 @@ impl UiState {
 
     pub fn content_fade_opacity(&self) -> f32 {
         let elapsed = self.content_anim_start.elapsed().as_secs_f32();
-        let t = (elapsed / 0.14).clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
-        0.35 + 0.65 * eased
+        ease_out_cubic(elapsed / 0.22)
     }
 
     pub fn send_action(&self, action: UiOutboundAction) {
@@ -151,6 +153,16 @@ impl UiState {
                 self.last_saved_config = self.config.clone();
                 self.send_action(UiOutboundAction::SaveConfig(self.config.clone()));
             }
+        }
+    }
+
+    pub fn request_theme_toggle(&mut self, ctx: &Context, origin: Pos2) {
+        self.theme_reveal.request(ctx, origin);
+    }
+
+    pub fn apply_pending_theme_toggle(&mut self, ctx: &Context) {
+        if self.theme_reveal.take_snapshot(ctx) {
+            self.toggle_theme(ctx);
         }
     }
 

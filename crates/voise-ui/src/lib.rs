@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod anim;
 pub mod icons;
 pub mod state;
 pub mod theme;
@@ -71,11 +72,34 @@ impl VoiseUiApp {
             Stroke::new(1.0, tokens.border_subtle),
         );
 
-        let tabs = [
-            (AppTab::Audio, "Audio"),
-            (AppTab::General, "General"),
-            (AppTab::Shortcuts, "Shortcuts"),
-        ];
+        if self.state.active_tab == AppTab::General {
+            let galley = ui
+                .painter()
+                .layout_no_wrap("Settings".to_owned(), font_semibold(14.0), tokens.fg);
+            let title_w = galley.size().x + 24.0;
+            let title_rect = Rect::from_min_max(
+                pos2(bar_rect.left() + 20.0, bar_rect.top() + 4.0),
+                pos2(bar_rect.left() + 20.0 + title_w, bar_rect.bottom()),
+            );
+            ui.painter().text(
+                title_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Settings",
+                font_semibold(14.0),
+                tokens.fg,
+            );
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    pos2(title_rect.left(), bar_rect.bottom() - 2.5),
+                    pos2(title_rect.right(), bar_rect.bottom()),
+                ),
+                CornerRadius::same(2),
+                tokens.accent,
+            );
+            return;
+        }
+
+        let tabs = [(AppTab::Audio, "Audio"), (AppTab::Shortcuts, "Shortcuts")];
 
         let mut cursor_x = bar_rect.left() + 20.0;
         let mut active_rel_x = 20.0_f32;
@@ -120,12 +144,8 @@ impl VoiseUiApp {
         }
 
         let anim_id = ui.scope_id().with("top_tabs_underline");
-        let anim_x = ui
-            .ctx()
-            .animate_value_with_time(anim_id.with("x"), active_rel_x, 0.16);
-        let anim_w = ui
-            .ctx()
-            .animate_value_with_time(anim_id.with("w"), active_w, 0.16);
+        let anim_x = anim::eased_value(ui.ctx(), anim_id.with("x"), active_rel_x, anim::SLIDE_SECS);
+        let anim_w = anim::eased_value(ui.ctx(), anim_id.with("w"), active_w, anim::SLIDE_SECS);
         let underline = Rect::from_min_max(
             pos2(bar_rect.left() + anim_x, bar_rect.bottom() - 2.5),
             pos2(bar_rect.left() + anim_x + anim_w, bar_rect.bottom()),
@@ -184,6 +204,7 @@ impl eframe::App for VoiseUiApp {
             }
         }
         self.state.flush_debounced_save();
+        self.state.apply_pending_theme_toggle(ui.ctx());
 
         if ui.input(|i| i.viewport().close_requested()) && !self.force_quit {
             if self.state.config.close_to_tray {
@@ -301,5 +322,7 @@ impl eframe::App for VoiseUiApp {
                         views::bottom_dock::show_inline(ui, &mut self.state);
                     });
             });
+
+        self.state.theme_reveal.paint(ui.ctx());
     }
 }

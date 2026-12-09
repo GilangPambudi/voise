@@ -1,3 +1,4 @@
+use crate::anim::{SLIDE_SECS, eased_value};
 use crate::icons::draw_keyboard;
 use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_semibold};
 use egui::{
@@ -90,7 +91,6 @@ pub fn segmented_control<T: Copy + PartialEq>(
 ) -> bool {
     let mut changed = false;
     let enabled = ui.is_enabled();
-    let alpha = if enabled { 1.0 } else { 0.40 };
     let count = options.len().max(1);
     let pad = 3.0_f32;
     let gap = 3.0_f32;
@@ -154,28 +154,24 @@ pub fn segmented_control<T: Copy + PartialEq>(
 
     if ui.is_rect_visible(outer_rect) {
         let outer_fill = if full_width {
-            tokens.surface_2.gamma_multiply(alpha)
+            tokens.surface_2
         } else {
-            tokens.surface.gamma_multiply(alpha)
+            tokens.surface
         };
         let painter = ui.painter();
         painter.rect_filled(outer_rect, CornerRadius::same(9), outer_fill);
         painter.rect_stroke(
             outer_rect,
             CornerRadius::same(9),
-            Stroke::new(1.0, tokens.border.gamma_multiply(alpha)),
+            Stroke::new(1.0, tokens.border),
             StrokeKind::Inside,
         );
 
         let target_rect = seg_rects[selected_idx];
         let target_rel_x = target_rect.left() - outer_rect.left();
         let target_w = target_rect.width();
-        let anim_rel_x =
-            ui.ctx()
-                .animate_value_with_time(base_id.with("slide_x"), target_rel_x, 0.16);
-        let anim_w = ui
-            .ctx()
-            .animate_value_with_time(base_id.with("slide_w"), target_w, 0.16);
+        let anim_rel_x = eased_value(ui.ctx(), base_id.with("slide_x"), target_rel_x, SLIDE_SECS);
+        let anim_w = eased_value(ui.ctx(), base_id.with("slide_w"), target_w, SLIDE_SECS);
 
         if let Some(h_idx) = hovered_idx
             && h_idx != selected_idx
@@ -192,16 +188,16 @@ pub fn segmented_control<T: Copy + PartialEq>(
             pos2(outer_rect.left() + anim_rel_x + anim_w, inner_bottom),
         );
         let pill_fill = if full_width {
-            tokens.surface.gamma_multiply(alpha)
+            tokens.surface
         } else {
-            tokens.surface_hover.gamma_multiply(alpha)
+            tokens.surface_hover
         };
         painter.rect_filled(pill_rect, CornerRadius::same(6), pill_fill);
         if full_width {
             painter.rect_stroke(
                 pill_rect,
                 CornerRadius::same(6),
-                Stroke::new(1.0, tokens.border.gamma_multiply(alpha)),
+                Stroke::new(1.0, tokens.border),
                 StrokeKind::Inside,
             );
         }
@@ -210,9 +206,9 @@ pub fn segmented_control<T: Copy + PartialEq>(
             let is_active = idx == selected_idx;
             let is_hovered = hovered_idx == Some(idx);
             let text_color = if is_active || is_hovered {
-                tokens.fg.gamma_multiply(alpha)
+                tokens.fg
             } else {
-                tokens.muted.gamma_multiply(alpha)
+                tokens.muted
             };
             painter.text(
                 r.center(),

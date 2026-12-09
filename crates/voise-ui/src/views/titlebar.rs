@@ -1,6 +1,7 @@
 use crate::icons::{draw_moon, draw_pixel_v_logo, draw_sun};
-use crate::state::UiState;
-use crate::theme::{font_bold, font_medium, font_mono_medium};
+use crate::state::{UiOutboundAction, UiState};
+use crate::theme::{font_bold, font_mono_medium};
+use crate::views::right_panel;
 use egui::{
     Align, Align2, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Rect, Sense, Stroke,
     StrokeKind, Ui, pos2, vec2,
@@ -16,7 +17,12 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
-                .inner_margin(Margin::symmetric(16, 0)),
+                .inner_margin(Margin {
+                    left: 16,
+                    right: right_panel::PANEL_MARGIN_RIGHT,
+                    top: 0,
+                    bottom: 0,
+                }),
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -31,25 +37,20 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 );
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-
-                    let theme_label = match state.config.theme {
-                        ThemeMode::Dark => "Light",
-                        ThemeMode::Light => "Dark",
-                    };
-                    let label_galley = ui.painter().layout_no_wrap(
-                        theme_label.to_owned(),
-                        font_medium(13.0),
-                        tokens.fg,
-                    );
-                    let theme_w = 12.0 + 15.0 + 6.0 + label_galley.size().x + 12.0;
+                    let button_size = 32.0_f32;
+                    let gap = 8.0_f32;
+                    ui.spacing_mut().item_spacing.x = gap;
                     let (theme_rect, theme_resp) =
-                        ui.allocate_exact_size(vec2(theme_w, 32.0), Sense::click());
+                        ui.allocate_exact_size(vec2(button_size, button_size), Sense::click());
                     if theme_resp.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
+                    let theme_resp = theme_resp.on_hover_text(match state.config.theme {
+                        ThemeMode::Dark => "Switch to light mode",
+                        ThemeMode::Light => "Switch to dark mode",
+                    });
                     if theme_resp.clicked() {
-                        state.toggle_theme(ui.ctx());
+                        state.request_theme_toggle(ui.ctx(), theme_rect.center());
                     }
                     let btn_bg = if theme_resp.hovered() {
                         tokens.surface_hover
@@ -64,21 +65,11 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         Stroke::new(1.0, tokens.border),
                         StrokeKind::Inside,
                     );
-                    let icon_rect = Rect::from_center_size(
-                        pos2(theme_rect.left() + 19.5, theme_rect.center().y),
-                        vec2(15.0, 15.0),
-                    );
+                    let icon_rect = Rect::from_center_size(theme_rect.center(), vec2(15.0, 15.0));
                     match state.config.theme {
                         ThemeMode::Dark => draw_sun(ui.painter(), icon_rect, tokens.fg, 1.7),
                         ThemeMode::Light => draw_moon(ui.painter(), icon_rect, tokens.fg, 1.7),
                     }
-                    ui.painter().text(
-                        pos2(theme_rect.left() + 33.0, theme_rect.center().y),
-                        Align2::LEFT_CENTER,
-                        theme_label,
-                        font_medium(13.0),
-                        tokens.fg,
-                    );
 
                     let snap = state.telemetry.snapshot();
                     let mb_text = if snap.working_set_mb > 0.5 {
@@ -105,11 +96,25 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         font_mono_medium(12.0),
                         tokens.fg,
                     );
-                    let pill_w = 12.0 + 7.0 + 8.0 + text_galley.size().x + 12.0;
-                    let (pill_rect, _) =
-                        ui.allocate_exact_size(vec2(pill_w, 32.0), Sense::hover());
+                    let content_w = 7.0 + 8.0 + text_galley.size().x;
+                    let pill_w = (right_panel::CARD_WIDTH - gap - button_size).max(content_w + 24.0);
+                    let (pill_rect, pill_resp) =
+                        ui.allocate_exact_size(vec2(pill_w, button_size), Sense::click());
+                    if pill_resp.hovered() {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                    let pill_resp = pill_resp.on_hover_text("Refresh stats and free unused memory");
+                    if pill_resp.clicked() {
+                        state.send_action(UiOutboundAction::RefreshStats);
+                    }
+                    let pill_bg = if pill_resp.hovered() {
+                        tokens.surface_hover
+                    } else {
+                        tokens.surface_2
+                    };
+                    let content_left = pill_rect.center().x - content_w * 0.5;
                     ui.painter()
-                        .rect_filled(pill_rect, CornerRadius::same(9), tokens.surface_2);
+                        .rect_filled(pill_rect, CornerRadius::same(9), pill_bg);
                     ui.painter().rect_stroke(
                         pill_rect,
                         CornerRadius::same(9),
@@ -117,12 +122,12 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         StrokeKind::Inside,
                     );
                     ui.painter().circle_filled(
-                        pos2(pill_rect.left() + 15.5, pill_rect.center().y),
+                        pos2(content_left + 3.5, pill_rect.center().y),
                         3.5,
                         dot_color,
                     );
                     ui.painter().text(
-                        pos2(pill_rect.left() + 27.0, pill_rect.center().y),
+                        pos2(content_left + 15.0, pill_rect.center().y),
                         Align2::LEFT_CENTER,
                         pill_text,
                         font_mono_medium(12.0),

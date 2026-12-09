@@ -1,3 +1,4 @@
+use crate::anim::{SLIDE_SECS, ease_out_cubic, eased_value};
 use crate::icons::{draw_gear, draw_keyboard, draw_lightning, draw_mic, draw_sliders};
 use crate::state::{AppTab, UiState};
 use egui::{Color32, CornerRadius, CursorIcon, Frame, Margin, Panel, Rect, Sense, Ui, pos2, vec2};
@@ -69,14 +70,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 NavItem {
                     id: "nav_general",
                     tab: Some(AppTab::General),
-                    tooltip: "General settings",
+                    tooltip: "Settings",
                     draw_icon: draw_gear,
                     rect: Rect::from_min_size(pos2(left_x, bottom_y), vec2(btn_size, btn_size)),
                 },
             ];
 
             let mut hovered_idx: Option<usize> = None;
-            let mut active_y = top_y;
 
             for (idx, item) in items.iter().enumerate() {
                 let resp = ui.interact(item.rect, ui.scope_id().with(item.id), Sense::click());
@@ -84,21 +84,51 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     hovered_idx = Some(idx);
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
-                if let Some(tab) = item.tab {
-                    if resp.clicked() {
-                        state.switch_tab(tab);
-                    }
-                    if state.active_tab == tab {
-                        active_y = item.rect.top();
-                    }
+                if let Some(tab) = item.tab
+                    && resp.clicked()
+                {
+                    state.switch_tab(tab);
                 }
                 resp.on_hover_text(item.tooltip);
             }
 
-            let anim_y = ui.ctx().animate_value_with_time(
+            let settings_active = state.active_tab == AppTab::General;
+            let top_pill_y_id = ui.scope_id().with("sidebar_top_pill_y");
+            let top_active_y = if settings_active {
+                None
+            } else {
+                items
+                    .iter()
+                    .find(|item| item.tab == Some(state.active_tab))
+                    .map(|item| item.rect.top() - panel_rect.top())
+            };
+            let top_target_y = match top_active_y {
+                Some(y) => {
+                    ui.ctx().data_mut(|d| d.insert_temp(top_pill_y_id, y));
+                    y
+                }
+                None => ui
+                    .ctx()
+                    .data(|d| d.get_temp::<f32>(top_pill_y_id))
+                    .unwrap_or(top_y - panel_rect.top()),
+            };
+            let anim_y = eased_value(
+                ui.ctx(),
                 ui.scope_id().with("sidebar_active_y"),
-                active_y - panel_rect.top(),
-                0.16,
+                top_target_y,
+                SLIDE_SECS,
+            );
+            let top_alpha = ui.ctx().animate_bool_with_time_and_easing(
+                ui.scope_id().with("sidebar_top_pill_alpha"),
+                !settings_active,
+                SLIDE_SECS,
+                ease_out_cubic,
+            );
+            let settings_alpha = ui.ctx().animate_bool_with_time_and_easing(
+                ui.scope_id().with("sidebar_settings_pill_alpha"),
+                settings_active,
+                SLIDE_SECS,
+                ease_out_cubic,
             );
 
             let painter = ui.painter();
@@ -110,11 +140,26 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 }
             }
 
-            let pill_rect = Rect::from_min_size(
-                pos2(left_x, panel_rect.top() + anim_y),
-                vec2(btn_size, btn_size),
-            );
-            painter.rect_filled(pill_rect, CornerRadius::same(10), tokens.accent);
+            if top_alpha > 0.0 {
+                let pill_rect = Rect::from_min_size(
+                    pos2(left_x, panel_rect.top() + anim_y),
+                    vec2(btn_size, btn_size),
+                );
+                painter.rect_filled(
+                    pill_rect,
+                    CornerRadius::same(10),
+                    tokens.accent.gamma_multiply(top_alpha),
+                );
+            }
+            if settings_alpha > 0.0 {
+                let settings_rect =
+                    Rect::from_min_size(pos2(left_x, bottom_y), vec2(btn_size, btn_size));
+                painter.rect_filled(
+                    settings_rect,
+                    CornerRadius::same(10),
+                    tokens.accent.gamma_multiply(settings_alpha),
+                );
+            }
 
             for (idx, item) in items.iter().enumerate() {
                 let is_active = item.tab == Some(state.active_tab);

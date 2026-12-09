@@ -268,6 +268,11 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                             UiOutboundAction::RequestQuit => {
                                 request_quit(&args.host_sync_tx);
                             }
+                            UiOutboundAction::RefreshStats => {
+                                memory::trim_allocator();
+                                args.telemetry.set_working_set_mb(memory::working_set_mb());
+                                egui_ctx.request_repaint();
+                            }
                         }
                     }
                     recv(args.hotkey_rx) -> msg => {

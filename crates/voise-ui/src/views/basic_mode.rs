@@ -12,7 +12,7 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
     let banner: Option<(&str, String, bool)> = match &state.route_status {
         RouteStatus::VirtualCableMissing => Some((
             "Virtual cable missing",
-            "VB-Audio Virtual Cable was not detected. Install VB-Cable or pick a virtual sink in General.".to_owned(),
+            "VB-Audio Virtual Cable was not detected. Install VB-Cable or pick a virtual sink in Settings.".to_owned(),
             false,
         )),
         RouteStatus::LoopbackBlocked => Some((
@@ -55,7 +55,6 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
                     );
                 });
             });
-        ui.add_space(14.0);
     }
 }
 
@@ -287,8 +286,6 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             });
         },
     );
-
-    ui.add_space(14.0);
 
     two_column_row(
         ui,
