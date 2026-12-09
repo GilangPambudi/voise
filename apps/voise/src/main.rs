@@ -276,7 +276,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                             HotkeyEvent::Action(action) => {
                                 match action {
                                     ShortcutAction::SwapPreset => {
-                                        config.active_preset = config.active_preset.toggle();
+                                        config.active_preset = config.active_preset.swapped();
                                         let eq = config.active_eq();
                                         send_audio(EngineCommand::SetPreset(config.active_preset));
                                         send_audio(EngineCommand::SetEq(eq));
@@ -350,7 +350,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                         persist_config(&config);
                                     }
                                     ShortcutAction::SwitchDenoiser => {
-                                        config.denoiser_engine = config.denoiser_engine.toggle();
+                                        config.denoiser_engine = config.denoiser_engine.toggled();
                                         send_audio(EngineCommand::SetDenoiserEngine(
                                             config.denoiser_engine,
                                         ));
