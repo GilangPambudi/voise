@@ -2,8 +2,7 @@ use crate::icons::{draw_headphones, draw_mic, draw_mic_off, draw_power};
 use crate::state::UiState;
 use crate::theme::font_medium;
 use egui::{
-    Align, CornerRadius, CursorIcon, Frame, Layout, Margin, Panel, Rect, Sense, Stroke, StrokeKind,
-    Ui, vec2,
+    CornerRadius, CursorIcon, Frame, Margin, Panel, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 use voise_core::EngineCommand;
 
@@ -12,24 +11,38 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     Panel::bottom("voise_bottom_dock")
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(88.0)
+        .exact_size(110.0)
         .frame(
             Frame::new()
                 .fill(tokens.bg)
-                .inner_margin(Margin::symmetric(16, 8)),
+                .inner_margin(Margin {
+                    left: 20,
+                    right: 20,
+                    top: 10,
+                    bottom: 14,
+                }),
         )
         .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().item_spacing.y = 10.0;
+
+            let pill_inner_w = 36.0 + 12.0 + 44.0 + 12.0 + 36.0;
+            let pill_total_w = pill_inner_w + 28.0;
+            let side_pad = ((ui.available_width() - pill_total_w) * 0.5).max(0.0);
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(side_pad);
 
                 Frame::new()
                     .fill(tokens.surface)
                     .stroke(Stroke::new(1.0, tokens.border))
-                    .corner_radius(CornerRadius::same(28))
+                    .corner_radius(CornerRadius::same(30))
                     .shadow(tokens.dock_shadow)
-                    .inner_margin(Margin::symmetric(14, 6))
+                    .inner_margin(Margin::symmetric(14, 8))
                     .show(ui, |ui| {
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_width(pill_inner_w);
+                        ui.set_height(44.0);
+                        ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 12.0;
 
                             let (pwr_rect, pwr_resp) =
@@ -44,21 +57,26 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                                 ));
                                 state.mark_config_dirty();
                             }
-                            let (pwr_bg, pwr_fg) = if state.config.engine_power {
-                                (tokens.fg, tokens.bg)
+                            let (pwr_bg, pwr_fg, pwr_border) = if state.config.engine_power {
+                                (tokens.fg, tokens.bg, tokens.fg)
                             } else if pwr_resp.hovered() {
-                                (tokens.surface_hover, tokens.fg)
+                                (tokens.surface_hover, tokens.fg, tokens.border)
                             } else {
-                                (tokens.surface_2, tokens.muted)
+                                (tokens.surface_2, tokens.muted, tokens.border)
                             };
                             ui.painter().circle_filled(pwr_rect.center(), 18.0, pwr_bg);
+                            ui.painter().circle_stroke(
+                                pwr_rect.center(),
+                                17.5,
+                                Stroke::new(1.0, pwr_border),
+                            );
                             draw_power(
                                 ui.painter(),
-                                Rect::from_center_size(pwr_rect.center(), vec2(17.0, 17.0)),
+                                Rect::from_center_size(pwr_rect.center(), vec2(16.0, 16.0)),
                                 pwr_fg,
-                                1.9,
+                                2.0,
                             );
-                            pwr_resp.on_hover_text("Toggle Voise processing");
+                            pwr_resp.on_hover_text("Turn processing on or off");
 
                             let (mute_rect, mute_resp) =
                                 ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
@@ -77,14 +95,14 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                                 );
                                 ui.painter().circle_stroke(
                                     mute_rect.center(),
-                                    22.0,
+                                    21.5,
                                     Stroke::new(1.5, tokens.red),
                                 );
                                 draw_mic_off(
                                     ui.painter(),
-                                    Rect::from_center_size(mute_rect.center(), vec2(20.0, 20.0)),
+                                    Rect::from_center_size(mute_rect.center(), vec2(19.0, 19.0)),
                                     tokens.red,
-                                    1.9,
+                                    2.0,
                                 );
                             } else {
                                 ui.painter().circle_filled(
@@ -94,12 +112,12 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                                 );
                                 draw_mic(
                                     ui.painter(),
-                                    Rect::from_center_size(mute_rect.center(), vec2(20.0, 20.0)),
+                                    Rect::from_center_size(mute_rect.center(), vec2(19.0, 19.0)),
                                     tokens.accent_fg,
-                                    1.9,
+                                    2.0,
                                 );
                             }
-                            mute_resp.on_hover_text("Mute microphone");
+                            mute_resp.on_hover_text("Mute or unmute mic");
 
                             let (hear_rect, hear_resp) =
                                 ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
@@ -111,7 +129,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                                 state.send_engine(EngineCommand::SetHearMyself(state.hear_myself));
                             }
                             let (hear_bg, hear_fg) = if state.hear_myself {
-                                (tokens.accent, tokens.accent_fg)
+                                (tokens.fg, tokens.bg)
                             } else if hear_resp.hovered() {
                                 (tokens.surface_hover, tokens.fg)
                             } else {
@@ -128,43 +146,60 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                             }
                             draw_headphones(
                                 ui.painter(),
-                                Rect::from_center_size(hear_rect.center(), vec2(17.0, 17.0)),
+                                Rect::from_center_size(hear_rect.center(), vec2(16.0, 16.0)),
                                 hear_fg,
-                                1.8,
+                                1.9,
                             );
                             hear_resp.on_hover_text("Hear myself");
                         });
                     });
+            });
 
-                let (status_text, status_color) = if state.muted {
-                    ("Muted".to_owned(), tokens.red)
-                } else if !state.config.engine_power {
-                    (
-                        "Off · Raw mic goes straight through".to_owned(),
-                        tokens.muted,
-                    )
+            let is_active = state.config.engine_power && !state.muted;
+            let dot_color = if is_active {
+                tokens.green
+            } else {
+                tokens.faint
+            };
+            let (status_text, status_color) = if !state.config.engine_power {
+                (
+                    "Off · Raw mic goes straight through".to_owned(),
+                    tokens.muted,
+                )
+            } else if state.muted {
+                ("Muted".to_owned(), tokens.muted)
+            } else {
+                let denoiser = if state.config.noise_reduction_enabled {
+                    state.config.denoiser_engine.display_name()
                 } else {
-                    let denoiser = if state.config.noise_reduction_enabled {
-                        state.config.denoiser_engine.display_name()
-                    } else {
-                        "Noise reduction off"
-                    };
-                    if state.connected_apps.is_empty() {
-                        (format!("On · {denoiser}"), tokens.muted)
-                    } else {
-                        (
-                            format!(
-                                "On · {denoiser} · Connected to {}",
-                                state.connected_apps.join(", ")
-                            ),
-                            tokens.muted,
-                        )
-                    }
+                    "No noise reduction"
                 };
+                let mut text = format!("On · {denoiser}");
+                if state.hear_myself {
+                    text.push_str(" · Hearing myself");
+                }
+                if !state.connected_apps.is_empty() {
+                    text.push_str(" · Connected to ");
+                    text.push_str(&state.connected_apps.join(", "));
+                }
+                (text, tokens.muted)
+            };
 
+            let galley = ui
+                .painter()
+                .layout_no_wrap(status_text.clone(), font_medium(13.0), status_color);
+            let row_w = 7.0 + 8.0 + galley.size().x;
+            let row_pad = ((ui.available_width() - row_w) * 0.5).max(0.0);
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(row_pad);
+                let (dot_rect, _) = ui.allocate_exact_size(vec2(7.0, 18.0), Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 3.5, dot_color);
+                ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(status_text)
-                        .font(font_medium(12.0))
+                        .font(font_medium(13.0))
                         .color(status_color),
                 );
             });

@@ -51,7 +51,7 @@ impl Default for VoiseConfig {
             virtual_device_id: None,
             engine_power: true,
             noise_reduction_enabled: true,
-            denoiser_engine: DenoiserEngine::DeepFilterNet3,
+            denoiser_engine: DenoiserEngine::Rnnoise,
             noise_gate: NoiseGateParams::default(),
             bypass_windows_fx: false,
             active_preset: PresetId::CleanMic,

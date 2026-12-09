@@ -40,6 +40,13 @@ impl DeviceInventory {
         lower.contains("cable output")
     }
 
+    pub fn is_third_party_virtual_capture_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("voicemod")
+            || lower.contains("vb-audio")
+            || lower.contains("virtual audio")
+    }
+
     pub fn is_loopback_conflict(&self, capture_id: &str, virtual_render_id: &str) -> bool {
         let capture = self.capture.iter().find(|d| d.id == capture_id);
         let render = self.render.iter().find(|d| d.id == virtual_render_id);
@@ -61,9 +68,14 @@ impl DeviceInventory {
     }
 
     pub fn default_physical_capture(&self) -> Option<&AudioDeviceInfo> {
+        let is_preferred_physical = |d: &&AudioDeviceInfo| {
+            !Self::is_virtual_loopback_capture_name(&d.name)
+                && !Self::is_third_party_virtual_capture_name(&d.name)
+        };
         self.capture
             .iter()
-            .find(|d| d.is_default && !Self::is_virtual_loopback_capture_name(&d.name))
+            .find(|d| d.is_default && is_preferred_physical(d))
+            .or_else(|| self.capture.iter().find(is_preferred_physical))
             .or_else(|| {
                 self.capture
                     .iter()
@@ -163,6 +175,35 @@ mod tests {
         assert_eq!(
             inv.default_monitor_render().map(|d| d.id.as_str()),
             Some("ren-hp")
+        );
+    }
+
+    #[test]
+    fn prefers_real_mic_over_voicemod_virtual_mic() {
+        let inv = DeviceInventory {
+            capture: vec![
+                AudioDeviceInfo {
+                    id: "cap-vm".into(),
+                    name: "Microphone (Voicemod Virtual Audio Device)".into(),
+                    kind: DeviceKind::Capture,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    is_default: true,
+                },
+                AudioDeviceInfo {
+                    id: "cap-kiip".into(),
+                    name: "Microphone (KiiP M9)".into(),
+                    kind: DeviceKind::Capture,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    is_default: false,
+                },
+            ],
+            render: vec![],
+        };
+        assert_eq!(
+            inv.default_physical_capture().map(|d| d.id.as_str()),
+            Some("cap-kiip")
         );
     }
 }

@@ -140,6 +140,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
             let mut window_visible = args.window_visible;
             let mut muted = false;
             let mut hear_myself = false;
+            let mut trim_countdown: u8 = 3;
             let audio = args.audio;
             let tray = args.tray;
             let egui_ctx = args.egui_ctx;
@@ -200,6 +201,12 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                         break;
                     }
                     recv(mem_tick) -> _ => {
+                        if trim_countdown > 0 {
+                            trim_countdown -= 1;
+                            if trim_countdown == 0 {
+                                memory::trim_allocator();
+                            }
+                        }
                         args.telemetry.set_working_set_mb(memory::working_set_mb());
                     }
                     recv(args.outbound_rx) -> msg => {
@@ -226,6 +233,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     }
                                     EngineCommand::SetDenoiserEngine(e) => {
                                         config.denoiser_engine = *e;
+                                        trim_countdown = 4;
                                         sync_tray(&config, muted);
                                     }
                                     EngineCommand::SetPreset(p) => {
@@ -351,6 +359,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     }
                                     ShortcutAction::SwitchDenoiser => {
                                         config.denoiser_engine = config.denoiser_engine.toggled();
+                                        trim_countdown = 4;
                                         send_audio(EngineCommand::SetDenoiserEngine(
                                             config.denoiser_engine,
                                         ));
@@ -446,6 +455,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                             }
                             MENU_ID_ENGINE_DF3 => {
                                 config.denoiser_engine = DenoiserEngine::DeepFilterNet3;
+                                trim_countdown = 4;
                                 send_audio(EngineCommand::SetDenoiserEngine(
                                     DenoiserEngine::DeepFilterNet3,
                                 ));

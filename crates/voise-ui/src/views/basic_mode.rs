@@ -1,10 +1,10 @@
 use crate::state::UiState;
 use crate::theme::{font_medium, font_regular, font_semibold};
-use crate::widgets::cards::{card_frame, dimmed_group, segmented_control};
+use crate::widgets::cards::{card_frame, dimmed_group, segmented_control, two_column_row};
 use crate::widgets::meter::segmented_meter;
 use crate::widgets::slider::styled_slider;
 use crate::widgets::toggle::pill_switch;
-use egui::{Align, ComboBox, CornerRadius, Frame, Layout, Margin, Stroke, Ui};
+use egui::{Align, ComboBox, CornerRadius, Frame, Layout, Margin, Stroke, Ui, vec2};
 use voise_core::{DenoiserEngine, DeviceInventory, EngineCommand, ModelLoadState, RouteStatus};
 
 fn warning_banner(ui: &mut Ui, state: &UiState) {
@@ -21,9 +21,10 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
             true,
         )),
         RouteStatus::DeviceError(err) => Some(("Audio device error", err.clone(), true)),
-        _ => state.raw_fallback_notice.as_ref().map(|msg| {
-            ("Windows FX bypass fallback", msg.clone(), false)
-        }),
+        _ => state
+            .raw_fallback_notice
+            .as_ref()
+            .map(|msg| ("Windows FX bypass fallback", msg.clone(), false)),
     };
 
     if let Some((title, body, is_error)) = banner {
@@ -32,16 +33,19 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
         } else {
             (tokens.amber_soft, tokens.amber, tokens.amber)
         };
+        let full_w = ui.available_width();
         Frame::new()
             .fill(fill)
             .stroke(Stroke::new(1.0, stroke))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
+                ui.set_width((full_w - 28.0).max(200.0));
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(
                         egui::RichText::new(title)
-                            .font(font_semibold(13.0))
+                            .font(font_semibold(12.5))
                             .color(title_color),
                     );
                     ui.label(
@@ -51,7 +55,7 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
                     );
                 });
             });
-        ui.add_space(12.0);
+        ui.add_space(14.0);
     }
 }
 
@@ -66,312 +70,359 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     let snap = state.telemetry.snapshot();
     let meter_level = snap.input_peak.max(snap.input_rms);
 
-    ui.columns(2, |cols| {
-        cols[0].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[0], |ui| {
-            ui.label(
-                egui::RichText::new("Microphone")
-                    .font(font_semibold(14.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(10.0);
+    two_column_row(
+        ui,
+        14.0,
+        |ui, col_w| {
+            card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 32.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.set_min_height(138.0);
+                ui.spacing_mut().item_spacing.y = 12.0;
 
-            let selected_mic_label = state
-                .config
-                .input_device_id
-                .as_deref()
-                .and_then(|id| state.inventory.find_capture(id))
-                .map(|d| d.name.clone())
-                .unwrap_or_else(|| {
-                    state
-                        .inventory
-                        .default_physical_capture()
-                        .map(|d| format!("Auto ({})", d.name))
-                        .unwrap_or_else(|| "Auto (Default mic)".to_owned())
-                });
+                ui.label(
+                    egui::RichText::new("Microphone")
+                        .font(font_semibold(14.0))
+                        .color(tokens.fg),
+                );
 
-            let mut next_input = state.config.input_device_id.clone();
-            let mut input_changed = false;
+                let selected_mic_label = state
+                    .config
+                    .input_device_id
+                    .as_deref()
+                    .and_then(|id| state.inventory.find_capture(id))
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| {
+                        state
+                            .inventory
+                            .default_physical_capture()
+                            .map(|d| format!("Auto ({})", d.name))
+                            .unwrap_or_else(|| "Auto (Default mic)".to_owned())
+                    });
 
-            ComboBox::from_id_salt("mic_device_combo")
-                .width(ui.available_width())
-                .selected_text(selected_mic_label)
-                .show_ui(ui, |ui| {
-                    let auto_label = state
-                        .inventory
-                        .default_physical_capture()
-                        .map(|d| format!("Auto ({})", d.name))
-                        .unwrap_or_else(|| "Auto (Default mic)".to_owned());
-                    if ui
-                        .selectable_value(&mut next_input, None, auto_label)
-                        .clicked()
-                    {
-                        input_changed = true;
-                    }
-                    for dev in state
-                        .inventory
-                        .capture
-                        .iter()
-                        .filter(|d| !DeviceInventory::is_virtual_loopback_capture_name(&d.name))
-                    {
+                let mut next_input = state.config.input_device_id.clone();
+                let mut input_changed = false;
+
+                ComboBox::from_id_salt("mic_device_combo")
+                    .width(inner_w)
+                    .selected_text(selected_mic_label)
+                    .show_ui(ui, |ui| {
+                        let auto_label = state
+                            .inventory
+                            .default_physical_capture()
+                            .map(|d| format!("Auto ({})", d.name))
+                            .unwrap_or_else(|| "Auto (Default mic)".to_owned());
                         if ui
-                            .selectable_value(
-                                &mut next_input,
-                                Some(dev.id.clone()),
-                                dev.name.as_str(),
-                            )
+                            .selectable_value(&mut next_input, None, auto_label)
                             .clicked()
                         {
                             input_changed = true;
                         }
-                    }
-                });
+                        for dev in state
+                            .inventory
+                            .capture
+                            .iter()
+                            .filter(|d| !DeviceInventory::is_virtual_loopback_capture_name(&d.name))
+                        {
+                            if ui
+                                .selectable_value(
+                                    &mut next_input,
+                                    Some(dev.id.clone()),
+                                    dev.name.as_str(),
+                                )
+                                .clicked()
+                            {
+                                input_changed = true;
+                            }
+                        }
+                    });
 
-            if input_changed && next_input != state.config.input_device_id {
-                state.config.input_device_id = next_input.clone();
-                state.send_engine(EngineCommand::SetInputDevice(next_input));
-                state.mark_config_dirty();
-            }
+                if input_changed && next_input != state.config.input_device_id {
+                    state.config.input_device_id = next_input.clone();
+                    state.send_engine(EngineCommand::SetInputDevice(next_input));
+                    state.mark_config_dirty();
+                }
 
-            ui.add_space(12.0);
-            segmented_meter(
-                ui,
-                &tokens,
-                meter_level,
-                &mut state.meter_peak_hold,
-                dt_secs,
-                state.muted,
-            );
-            ui.add_space(12.0);
+                ui.allocate_ui_with_layout(
+                    vec2(inner_w, 18.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        segmented_meter(
+                            ui,
+                            &tokens,
+                            meter_level,
+                            &mut state.meter_peak_hold,
+                            dt_secs,
+                            state.muted,
+                        );
+                    },
+                );
 
-            ui.label(
-                egui::RichText::new("Input gain")
-                    .font(font_medium(12.5))
-                    .color(tokens.muted),
-            );
-            ui.add_space(4.0);
-            let gain_text = format!("{:.0}%", state.config.mixer.mic_input);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut state.config.mixer.mic_input,
-                0.0..=150.0,
-                &gain_text,
-                48.0,
-                28.0,
-            )
-            .changed()
-            {
-                state.config.mixer.mic_input = state.config.mixer.mic_input.round();
-                state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
-                state.mark_config_dirty();
-            }
-        });
+                let gain_text = format!("{:.0}", state.config.mixer.mic_input);
+                if styled_slider(
+                    ui,
+                    &tokens,
+                    &mut state.config.mixer.mic_input,
+                    0.0..=150.0,
+                    &gain_text,
+                    48.0,
+                    28.0,
+                )
+                .changed()
+                {
+                    state.config.mixer.mic_input = state.config.mixer.mic_input.round();
+                    state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
+                    state.mark_config_dirty();
+                }
+            });
+        },
+        |ui, col_w| {
+            card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 32.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.set_min_height(138.0);
+                ui.spacing_mut().item_spacing.y = 12.0;
 
-        cols[1].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[1], |ui| {
-            ui.label(
-                egui::RichText::new("Headphones")
-                    .font(font_semibold(14.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Headphones")
+                        .font(font_semibold(14.0))
+                        .color(tokens.fg),
+                );
 
-            let selected_hp_label = state
-                .config
-                .monitor_device_id
-                .as_deref()
-                .and_then(|id| state.inventory.find_render(id))
-                .map(|d| d.name.clone())
-                .unwrap_or_else(|| {
-                    state
-                        .inventory
-                        .default_monitor_render()
-                        .map(|d| format!("Auto ({})", d.name))
-                        .unwrap_or_else(|| "Auto (Default headphones)".to_owned())
-                });
+                let selected_hp_label = state
+                    .config
+                    .monitor_device_id
+                    .as_deref()
+                    .and_then(|id| state.inventory.find_render(id))
+                    .map(|d| d.name.clone())
+                    .unwrap_or_else(|| {
+                        state
+                            .inventory
+                            .default_monitor_render()
+                            .map(|d| format!("Auto ({})", d.name))
+                            .unwrap_or_else(|| "Auto (Default headphones)".to_owned())
+                    });
 
-            let mut next_monitor = state.config.monitor_device_id.clone();
-            let mut monitor_changed = false;
+                let mut next_monitor = state.config.monitor_device_id.clone();
+                let mut monitor_changed = false;
 
-            ComboBox::from_id_salt("monitor_device_combo")
-                .width(ui.available_width())
-                .selected_text(selected_hp_label)
-                .show_ui(ui, |ui| {
-                    let auto_label = state
-                        .inventory
-                        .default_monitor_render()
-                        .map(|d| format!("Auto ({})", d.name))
-                        .unwrap_or_else(|| "Auto (Default headphones)".to_owned());
-                    if ui
-                        .selectable_value(&mut next_monitor, None, auto_label)
-                        .clicked()
-                    {
-                        monitor_changed = true;
-                    }
-                    for dev in state
-                        .inventory
-                        .render
-                        .iter()
-                        .filter(|d| !DeviceInventory::is_virtual_cable_render_name(&d.name))
-                    {
+                ComboBox::from_id_salt("monitor_device_combo")
+                    .width(inner_w)
+                    .selected_text(selected_hp_label)
+                    .show_ui(ui, |ui| {
+                        let auto_label = state
+                            .inventory
+                            .default_monitor_render()
+                            .map(|d| format!("Auto ({})", d.name))
+                            .unwrap_or_else(|| "Auto (Default headphones)".to_owned());
                         if ui
-                            .selectable_value(
-                                &mut next_monitor,
-                                Some(dev.id.clone()),
-                                dev.name.as_str(),
-                            )
+                            .selectable_value(&mut next_monitor, None, auto_label)
                             .clicked()
                         {
                             monitor_changed = true;
                         }
-                    }
-                });
+                        for dev in state
+                            .inventory
+                            .render
+                            .iter()
+                            .filter(|d| !DeviceInventory::is_virtual_cable_render_name(&d.name))
+                        {
+                            if ui
+                                .selectable_value(
+                                    &mut next_monitor,
+                                    Some(dev.id.clone()),
+                                    dev.name.as_str(),
+                                )
+                                .clicked()
+                            {
+                                monitor_changed = true;
+                            }
+                        }
+                    });
 
-            if monitor_changed && next_monitor != state.config.monitor_device_id {
-                state.config.monitor_device_id = next_monitor.clone();
-                state.send_engine(EngineCommand::SetMonitorOutputDevice(next_monitor));
-                state.mark_config_dirty();
-            }
-
-            ui.add_space(12.0);
-            let sink_name = state
-                .config
-                .virtual_device_id
-                .as_deref()
-                .and_then(|id| state.inventory.find_render(id))
-                .or_else(|| state.inventory.detect_virtual_sink())
-                .map(|d| d.name.as_str())
-                .unwrap_or("CABLE Input");
-            ui.label(
-                egui::RichText::new(format!("Your voice goes out through {sink_name}."))
-                    .font(font_regular(12.5))
-                    .color(tokens.muted),
-            );
-            ui.add_space(12.0);
-
-            ui.label(
-                egui::RichText::new("Monitor volume")
-                    .font(font_medium(12.5))
-                    .color(tokens.muted),
-            );
-            ui.add_space(4.0);
-            let mon_text = format!("{:.0}%", state.config.mixer.master_monitor);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut state.config.mixer.master_monitor,
-                0.0..=100.0,
-                &mon_text,
-                48.0,
-                28.0,
-            )
-            .changed()
-            {
-                state.config.mixer.master_monitor = state.config.mixer.master_monitor.round();
-                state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
-                state.mark_config_dirty();
-            }
-        });
-    });
-
-    ui.add_space(12.0);
-
-    ui.columns(2, |cols| {
-        cols[0].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[0], |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Noise reduction")
-                        .font(font_semibold(14.0))
-                        .color(tokens.fg),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if pill_switch(ui, &tokens, &mut state.config.noise_reduction_enabled)
-                        .changed()
-                    {
-                        state.send_engine(EngineCommand::SetNoiseReductionEnabled(
-                            state.config.noise_reduction_enabled,
-                        ));
-                        state.mark_config_dirty();
-                    }
-                });
-            });
-
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Removes keyboard clicks, fan hum, and room echo in real time.",
-                )
-                .font(font_regular(12.5))
-                .color(tokens.muted),
-            );
-            ui.add_space(12.0);
-
-            dimmed_group(ui, state.config.noise_reduction_enabled, |ui| {
-                if segmented_control(
-                    ui,
-                    &tokens,
-                    &mut state.config.denoiser_engine,
-                    &[
-                        (DenoiserEngine::Rnnoise, "RNNoise"),
-                        (DenoiserEngine::DeepFilterNet3, "DeepFilterNet3"),
-                    ],
-                    true,
-                ) {
-                    state.send_engine(EngineCommand::SetDenoiserEngine(
-                        state.config.denoiser_engine,
-                    ));
+                if monitor_changed && next_monitor != state.config.monitor_device_id {
+                    state.config.monitor_device_id = next_monitor.clone();
+                    state.send_engine(EngineCommand::SetMonitorOutputDevice(next_monitor));
                     state.mark_config_dirty();
                 }
 
-                ui.add_space(8.0);
-                let engine_desc = match state.config.denoiser_engine {
-                    DenoiserEngine::Rnnoise => "RNNoise Lite · Ultra-low CPU (~10 ms latency)",
-                    DenoiserEngine::DeepFilterNet3 => {
-                        "DeepFilterNet3 · Studio neural denoiser (30 ms latency)"
-                    }
-                };
-                ui.label(
-                    egui::RichText::new(engine_desc)
-                        .font(font_regular(12.0))
-                        .color(tokens.muted),
+                let sink_name = state
+                    .config
+                    .virtual_device_id
+                    .as_deref()
+                    .and_then(|id| state.inventory.find_render(id))
+                    .or_else(|| state.inventory.detect_virtual_sink())
+                    .map(|d| d.name.as_str())
+                    .unwrap_or("CABLE Input");
+
+                ui.allocate_ui_with_layout(
+                    vec2(inner_w, 18.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Your voice goes out through {sink_name}."))
+                                .font(font_regular(12.5))
+                                .color(tokens.muted),
+                        );
+                    },
                 );
 
-                if state.config.denoiser_engine == DenoiserEngine::DeepFilterNet3 {
-                    match &state.df_load_state {
-                        ModelLoadState::Loading => {
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new("Loading DeepFilterNet3 model...")
-                                    .font(font_medium(12.0))
-                                    .color(tokens.accent),
-                            );
-                        }
-                        ModelLoadState::Failed(err) => {
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(format!("Model load failed: {err}"))
-                                    .font(font_medium(12.0))
-                                    .color(tokens.red),
-                            );
-                        }
-                        _ => {}
-                    }
+                let mon_text = format!("{:.0}", state.config.mixer.master_monitor);
+                if styled_slider(
+                    ui,
+                    &tokens,
+                    &mut state.config.mixer.master_monitor,
+                    0.0..=100.0,
+                    &mon_text,
+                    48.0,
+                    28.0,
+                )
+                .changed()
+                {
+                    state.config.mixer.master_monitor = state.config.mixer.master_monitor.round();
+                    state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
+                    state.mark_config_dirty();
                 }
             });
-        });
+        },
+    );
 
-        cols[1].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[1], |ui| {
-            ui.horizontal(|ui| {
+    ui.add_space(14.0);
+
+    two_column_row(
+        ui,
+        14.0,
+        |ui, col_w| {
+            card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 32.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.set_min_height(152.0);
+                ui.spacing_mut().item_spacing.y = 12.0;
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Noise reduction")
+                            .font(font_semibold(14.0))
+                            .color(tokens.fg),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if pill_switch(ui, &tokens, &mut state.config.noise_reduction_enabled)
+                            .changed()
+                        {
+                            state.send_engine(EngineCommand::SetNoiseReductionEnabled(
+                                state.config.noise_reduction_enabled,
+                            ));
+                            state.mark_config_dirty();
+                        }
+                    });
+                });
+
                 ui.label(
-                    egui::RichText::new("Noise gate")
-                        .font(font_semibold(14.0))
-                        .color(tokens.fg),
+                    egui::RichText::new(
+                        "Removes fan, keyboard and room noise while you talk.",
+                    )
+                    .font(font_regular(13.0))
+                    .color(tokens.muted),
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if pill_switch(ui, &tokens, &mut state.config.noise_gate.enabled).changed() {
+
+                dimmed_group(ui, state.config.noise_reduction_enabled, |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    if segmented_control(
+                        ui,
+                        &tokens,
+                        &mut state.config.denoiser_engine,
+                        &[
+                            (DenoiserEngine::Rnnoise, "RNNoise"),
+                            (DenoiserEngine::DeepFilterNet3, "DeepFilterNet3"),
+                        ],
+                        true,
+                    ) {
+                        state.send_engine(EngineCommand::SetDenoiserEngine(
+                            state.config.denoiser_engine,
+                        ));
+                        state.mark_config_dirty();
+                    }
+
+                    let engine_desc = match state.config.denoiser_engine {
+                        DenoiserEngine::Rnnoise => "Light on CPU, good for most rooms.",
+                        DenoiserEngine::DeepFilterNet3 => "Cleaner voice, uses more CPU.",
+                    };
+                    ui.label(
+                        egui::RichText::new(engine_desc)
+                            .font(font_regular(12.5))
+                            .color(tokens.muted),
+                    );
+
+                    if state.config.denoiser_engine == DenoiserEngine::DeepFilterNet3 {
+                        match &state.df_load_state {
+                            ModelLoadState::Loading => {
+                                ui.label(
+                                    egui::RichText::new("Loading DeepFilterNet3 model...")
+                                        .font(font_medium(12.0))
+                                        .color(tokens.accent),
+                                );
+                            }
+                            ModelLoadState::Failed(err) => {
+                                ui.label(
+                                    egui::RichText::new(format!("Model load failed: {err}"))
+                                        .font(font_medium(12.0))
+                                        .color(tokens.red),
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            });
+        },
+        |ui, col_w| {
+            card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 32.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.set_min_height(152.0);
+                ui.spacing_mut().item_spacing.y = 12.0;
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Noise gate")
+                            .font(font_semibold(14.0))
+                            .color(tokens.fg),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if pill_switch(ui, &tokens, &mut state.config.noise_gate.enabled).changed()
+                        {
+                            state.send_engine(EngineCommand::SetNoiseGate {
+                                enabled: state.config.noise_gate.enabled,
+                                threshold_db: state.config.noise_gate.threshold_db,
+                            });
+                            state.mark_config_dirty();
+                        }
+                    });
+                });
+
+                ui.label(
+                    egui::RichText::new(
+                        "Silences your mic below this level when you stop talking.",
+                    )
+                    .font(font_regular(13.0))
+                    .color(tokens.muted),
+                );
+
+                dimmed_group(ui, state.config.noise_gate.enabled, |ui| {
+                    let gate_text = format!("{:.0} dB", state.config.noise_gate.threshold_db);
+                    if styled_slider(
+                        ui,
+                        &tokens,
+                        &mut state.config.noise_gate.threshold_db,
+                        voise_core::NoiseGateParams::MIN_DB..=voise_core::NoiseGateParams::MAX_DB,
+                        &gate_text,
+                        58.0,
+                        28.0,
+                    )
+                    .changed()
+                    {
+                        state.config.noise_gate.threshold_db =
+                            state.config.noise_gate.threshold_db.round();
                         state.send_engine(EngineCommand::SetNoiseGate {
                             enabled: state.config.noise_gate.enabled,
                             threshold_db: state.config.noise_gate.threshold_db,
@@ -379,60 +430,23 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         state.mark_config_dirty();
                     }
                 });
-            });
 
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Mutes mic below threshold so breathing and room noise stay silent.",
-                )
-                .font(font_regular(12.5))
-                .color(tokens.muted),
-            );
-            ui.add_space(12.0);
-
-            dimmed_group(ui, state.config.noise_gate.enabled, |ui| {
-                let gate_text = format!("{:.0} dB", state.config.noise_gate.threshold_db);
-                if styled_slider(
-                    ui,
-                    &tokens,
-                    &mut state.config.noise_gate.threshold_db,
-                    voise_core::NoiseGateParams::MIN_DB..=voise_core::NoiseGateParams::MAX_DB,
-                    &gate_text,
-                    56.0,
-                    28.0,
-                )
-                .changed()
-                {
-                    state.config.noise_gate.threshold_db =
-                        state.config.noise_gate.threshold_db.round();
-                    state.send_engine(EngineCommand::SetNoiseGate {
-                        enabled: state.config.noise_gate.enabled,
-                        threshold_db: state.config.noise_gate.threshold_db,
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Bypass Windows audio effects")
+                            .font(font_regular(13.0))
+                            .color(tokens.muted),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if pill_switch(ui, &tokens, &mut state.config.bypass_windows_fx).changed() {
+                            state.send_engine(EngineCommand::SetBypassWindowsFx(
+                                state.config.bypass_windows_fx,
+                            ));
+                            state.mark_config_dirty();
+                        }
                     });
-                    state.mark_config_dirty();
-                }
-            });
-
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
-
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Bypass Windows audio effects")
-                        .font(font_medium(13.0))
-                        .color(tokens.fg),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if pill_switch(ui, &tokens, &mut state.config.bypass_windows_fx).changed() {
-                        state.send_engine(EngineCommand::SetBypassWindowsFx(
-                            state.config.bypass_windows_fx,
-                        ));
-                        state.mark_config_dirty();
-                    }
                 });
             });
-        });
-    });
+        },
+    );
 }

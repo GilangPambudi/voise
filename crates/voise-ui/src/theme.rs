@@ -303,8 +303,8 @@ pub fn apply_theme(ctx: &Context, mode: ThemeMode) -> ThemeTokens {
 
     style.visuals = visuals;
     style.spacing.item_spacing = vec2(8.0, 8.0);
-    style.spacing.button_padding = vec2(10.0, 6.0);
-    style.spacing.interact_size = vec2(36.0, 32.0);
+    style.spacing.button_padding = vec2(12.0, 8.0);
+    style.spacing.interact_size = vec2(40.0, 36.0);
     style.spacing.combo_height = 240.0;
 
     style.text_styles.insert(TextStyle::Body, font_regular(13.0));

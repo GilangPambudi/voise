@@ -10,8 +10,8 @@ pub use state::{HostUiSync, UiOutboundAction};
 pub use theme::BundledFonts;
 
 use crate::state::{AppTab, AudioMode, UiState};
-use crate::theme::{apply_theme, configure_fonts, font_medium, font_semibold};
-use crate::widgets::cards::segmented_control;
+use crate::theme::{apply_theme, configure_fonts, font_semibold};
+use crate::widgets::cards::{ghost_button, segmented_control};
 use crossbeam_channel::{Receiver, Sender};
 use egui::{
     Align, CentralPanel, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, ScrollArea, Sense,
@@ -19,9 +19,7 @@ use egui::{
 };
 use std::sync::Arc;
 use std::time::Duration;
-use voise_core::{
-    AtomicTelemetry, EngineCommand, EngineEvent, KeyCombo, VoiseConfig,
-};
+use voise_core::{AtomicTelemetry, EngineCommand, EngineEvent, KeyCombo, VoiseConfig};
 
 pub struct VoiseUiApp {
     state: UiState,
@@ -62,57 +60,64 @@ impl VoiseUiApp {
 
     fn draw_top_tabs(&mut self, ui: &mut Ui) {
         let tokens = self.state.tokens;
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 40.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                let tabs = [
-                    (AppTab::Audio, "Audio"),
-                    (AppTab::General, "General"),
-                    (AppTab::Shortcuts, "Shortcuts"),
-                ];
+        let full_w = ui.available_width();
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(full_w, 52.0), Sense::hover());
 
-                for (tab, label) in tabs {
-                    let active = self.state.active_tab == tab;
-                    let (rect, resp) = ui.allocate_exact_size(
-                        vec2(label.len() as f32 * 8.2 + 8.0, 36.0),
-                        Sense::click(),
-                    );
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        self.state.active_tab = tab;
-                    }
-                    if ui.is_rect_visible(rect) {
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            font_semibold(14.0),
-                            if active || resp.hovered() {
-                                tokens.fg
-                            } else {
-                                tokens.muted
-                            },
-                        );
-                        if active {
-                            let underline = Rect::from_min_max(
-                                pos2(rect.left(), rect.bottom() - 2.0),
-                                pos2(rect.right(), rect.bottom()),
-                            );
-                            ui.painter().rect_filled(
-                                underline,
-                                CornerRadius::same(1),
-                                tokens.accent,
-                            );
-                        }
-                    }
-                }
-            },
+        ui.painter().line_segment(
+            [
+                pos2(bar_rect.left(), bar_rect.bottom()),
+                pos2(bar_rect.right(), bar_rect.bottom()),
+            ],
+            Stroke::new(1.0, tokens.border),
         );
-        ui.separator();
+
+        let tabs = [
+            (AppTab::Audio, "Audio"),
+            (AppTab::General, "General"),
+            (AppTab::Shortcuts, "Shortcuts"),
+        ];
+
+        let mut cursor_x = bar_rect.left() + 20.0;
+        for (tab, label) in tabs {
+            let active = self.state.active_tab == tab;
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font_semibold(14.0), tokens.fg);
+            let tab_w = galley.size().x + 24.0;
+            let tab_rect = Rect::from_min_max(
+                pos2(cursor_x, bar_rect.top() + 12.0),
+                pos2(cursor_x + tab_w, bar_rect.bottom()),
+            );
+            let resp = ui.interact(tab_rect, ui.id().with(label), Sense::click());
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                self.state.active_tab = tab;
+            }
+            if ui.is_rect_visible(tab_rect) {
+                let text_color = if active || resp.hovered() {
+                    tokens.fg
+                } else {
+                    tokens.muted
+                };
+                ui.painter().text(
+                    tab_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    font_semibold(14.0),
+                    text_color,
+                );
+                if active {
+                    let underline = Rect::from_min_max(
+                        pos2(tab_rect.left(), tab_rect.bottom() - 2.0),
+                        pos2(tab_rect.right(), tab_rect.bottom()),
+                    );
+                    ui.painter().rect_filled(underline, CornerRadius::ZERO, tokens.accent);
+                }
+            }
+            cursor_x += tab_w + 4.0;
+        }
     }
 
     fn draw_audio_mode_bar(&mut self, ui: &mut Ui) {
@@ -130,19 +135,7 @@ impl VoiseUiApp {
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let reset_btn = egui::Button::new(
-                    egui::RichText::new("Reset to default")
-                        .font(font_medium(12.5))
-                        .color(tokens.muted),
-                )
-                .fill(tokens.surface_2)
-                .stroke(Stroke::new(1.0, tokens.border))
-                .corner_radius(CornerRadius::same(8));
-                let resp = ui.add(reset_btn);
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
+                if ghost_button(ui, &tokens, "Reset to default") {
                     self.state.config.reset_audio_defaults();
                     self.state.send_engine(EngineCommand::SetNoiseGate {
                         enabled: self.state.config.noise_gate.enabled,
@@ -191,45 +184,57 @@ impl eframe::App for VoiseUiApp {
         views::titlebar::show(ui, &mut self.state);
         views::sidebar::show(ui, &mut self.state);
         views::right_panel::show(ui, &mut self.state);
-        views::bottom_dock::show(ui, &mut self.state);
 
         let tokens = self.state.tokens;
         CentralPanel::default()
-            .frame(
+            .frame(Frame::new().fill(tokens.bg).inner_margin(Margin::ZERO))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+
+                views::bottom_dock::show(ui, &mut self.state);
+
+                self.draw_top_tabs(ui);
+
                 Frame::new()
                     .fill(tokens.bg)
-                    .inner_margin(Margin::symmetric(20, 14)),
-            )
-            .show(ui, |ui| {
-                self.draw_top_tabs(ui);
-                ui.add_space(12.0);
-
-                match self.state.active_tab {
-                    AppTab::Audio => {
-                        self.draw_audio_mode_bar(ui);
-                        ui.add_space(14.0);
-                        ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match self.state.audio_mode {
-                                AudioMode::Basic => views::basic_mode::show(ui, &mut self.state),
-                                AudioMode::Mixer => views::mixer_mode::show(ui, &mut self.state),
-                            });
-                    }
-                    AppTab::General => {
-                        ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                views::general_tab::show(ui, &mut self.state);
-                            });
-                    }
-                    AppTab::Shortcuts => {
-                        ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                views::shortcuts_tab::show(ui, &mut self.state);
-                            });
-                    }
-                }
+                    .inner_margin(Margin {
+                        left: 20,
+                        right: 20,
+                        top: 16,
+                        bottom: 12,
+                    })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 14.0;
+                        match self.state.active_tab {
+                            AppTab::Audio => {
+                                self.draw_audio_mode_bar(ui);
+                                ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| match self.state.audio_mode {
+                                        AudioMode::Basic => {
+                                            views::basic_mode::show(ui, &mut self.state);
+                                        }
+                                        AudioMode::Mixer => {
+                                            views::mixer_mode::show(ui, &mut self.state);
+                                        }
+                                    });
+                            }
+                            AppTab::General => {
+                                ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        views::general_tab::show(ui, &mut self.state);
+                                    });
+                            }
+                            AppTab::Shortcuts => {
+                                ScrollArea::vertical()
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        views::shortcuts_tab::show(ui, &mut self.state);
+                                    });
+                            }
+                        }
+                    });
             });
     }
 }

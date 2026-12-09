@@ -1,9 +1,36 @@
 use crate::state::UiState;
-use crate::theme::{font_bold, font_medium, font_regular};
+use crate::theme::{ThemeTokens, font_bold, font_regular, font_semibold};
 use crate::widgets::cards::segmented_control;
-use crate::widgets::slider::styled_slider;
-use egui::{Frame, Margin, Panel, Stroke, Ui, pos2};
+use crate::widgets::slider::{slider_only, value_chip};
+use egui::{Align, Frame, Layout, Margin, Panel, Stroke, Ui, pos2};
 use voise_core::{EngineCommand, PresetId};
+
+fn eq_slider_row(
+    ui: &mut Ui,
+    tokens: &ThemeTokens,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .font(font_semibold(13.0))
+                .color(tokens.fg),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let text = format!("{:.0}", *value);
+            value_chip(ui, tokens, &text, 44.0, 24.0);
+        });
+    });
+    ui.add_space(6.0);
+    if slider_only(ui, tokens, value, range).changed() {
+        *value = value.round();
+        changed = true;
+    }
+    changed
+}
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
@@ -14,22 +41,22 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
         .frame(
             Frame::new()
                 .fill(tokens.sidebar)
-                .inner_margin(Margin::symmetric(18, 20)),
+                .inner_margin(Margin::symmetric(16, 20)),
         )
         .show(ui, |ui| {
             let panel_rect = ui.max_rect();
             ui.painter().line_segment(
                 [
-                    pos2(panel_rect.left() - 18.0, panel_rect.top() - 20.0),
-                    pos2(panel_rect.left() - 18.0, panel_rect.bottom() + 20.0),
+                    pos2(panel_rect.left() - 16.0, panel_rect.top() - 20.0),
+                    pos2(panel_rect.left() - 16.0, panel_rect.bottom() + 20.0),
                 ],
-                Stroke::new(1.0, tokens.border_subtle),
+                Stroke::new(1.0, tokens.border),
             );
 
             let preset_title = state.config.active_preset.display_name();
             let preset_desc = match state.config.active_preset {
-                PresetId::CleanMic => "Voice-focused clarity with gentle presence.",
-                PresetId::Flat => "Transparent pass-through without tonal shaping.",
+                PresetId::CleanMic => "Vocal EQ with a soft limiter.",
+                PresetId::Flat => "No EQ. Only noise removal runs.",
             };
 
             ui.label(
@@ -37,13 +64,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     .font(font_bold(16.0))
                     .color(tokens.fg),
             );
-            ui.add_space(4.0);
+            ui.add_space(3.0);
             ui.label(
                 egui::RichText::new(preset_desc)
-                    .font(font_regular(12.5))
+                    .font(font_regular(13.0))
                     .color(tokens.muted),
             );
-            ui.add_space(14.0);
+            ui.add_space(16.0);
 
             if segmented_control(
                 ui,
@@ -66,97 +93,22 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             let mut eq = state.config.active_eq();
             let mut eq_changed = false;
 
-            ui.label(
-                egui::RichText::new("Volume")
-                    .font(font_medium(13.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(4.0);
-            let vol_text = format!("{:.0}", eq.voice_volume);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut eq.voice_volume,
-                0.0..=150.0,
-                &vol_text,
-                44.0,
-                24.0,
-            )
-            .changed()
-            {
-                eq.voice_volume = eq.voice_volume.round();
+            if eq_slider_row(ui, &tokens, "Volume", &mut eq.voice_volume, 0.0..=150.0) {
                 eq_changed = true;
             }
+            ui.add_space(16.0);
 
-            ui.add_space(14.0);
-
-            ui.label(
-                egui::RichText::new("Bass")
-                    .font(font_medium(13.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(4.0);
-            let bass_text = format!("{:.0}", eq.bass);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut eq.bass,
-                0.0..=100.0,
-                &bass_text,
-                44.0,
-                24.0,
-            )
-            .changed()
-            {
-                eq.bass = eq.bass.round();
+            if eq_slider_row(ui, &tokens, "Bass", &mut eq.bass, 0.0..=100.0) {
                 eq_changed = true;
             }
+            ui.add_space(16.0);
 
-            ui.add_space(14.0);
-
-            ui.label(
-                egui::RichText::new("Mid")
-                    .font(font_medium(13.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(4.0);
-            let mid_text = format!("{:.0}", eq.mid);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut eq.mid,
-                0.0..=100.0,
-                &mid_text,
-                44.0,
-                24.0,
-            )
-            .changed()
-            {
-                eq.mid = eq.mid.round();
+            if eq_slider_row(ui, &tokens, "Mid", &mut eq.mid, 0.0..=100.0) {
                 eq_changed = true;
             }
+            ui.add_space(16.0);
 
-            ui.add_space(14.0);
-
-            ui.label(
-                egui::RichText::new("Treble")
-                    .font(font_medium(13.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(4.0);
-            let treble_text = format!("{:.0}", eq.treble);
-            if styled_slider(
-                ui,
-                &tokens,
-                &mut eq.treble,
-                0.0..=100.0,
-                &treble_text,
-                44.0,
-                24.0,
-            )
-            .changed()
-            {
-                eq.treble = eq.treble.round();
+            if eq_slider_row(ui, &tokens, "Treble", &mut eq.treble, 0.0..=100.0) {
                 eq_changed = true;
             }
 

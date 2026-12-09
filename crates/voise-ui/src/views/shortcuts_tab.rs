@@ -1,7 +1,10 @@
 use crate::state::{ShortcutsSubTab, UiState};
-use crate::theme::{font_medium, font_mono_medium, font_regular, font_semibold};
-use crate::widgets::cards::{KeybindAction, card_frame, dimmed_group, keybind_chip, segmented_control};
-use egui::{Align, CornerRadius, CursorIcon, Frame, Key, Layout, Margin, Stroke, Ui};
+use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_regular, font_semibold};
+use crate::widgets::cards::{
+    KeybindAction, card_frame, dimmed_group, ghost_button, keybind_chip, segmented_control,
+    shortcut_card_frame, two_column_row,
+};
+use egui::{Align, CornerRadius, Frame, Key, Layout, Margin, Stroke, Ui, pos2, vec2};
 use voise_core::{EngineCommand, KeyCode, KeyCombo, ModifierMask, ShortcutAction};
 
 fn map_egui_key(key: Key) -> Option<KeyCode> {
@@ -128,6 +131,27 @@ fn poll_in_window_key_fallback(ui: &Ui, state: &mut UiState) {
     }
 }
 
+fn action_subtitle(action: ShortcutAction, ptt_delay_ms: u32) -> Option<String> {
+    match action {
+        ShortcutAction::SwapPreset => Some("Clean mic <-> Flat".to_owned()),
+        ShortcutAction::SwitchDenoiser => Some("RNNoise <-> DeepFilterNet3".to_owned()),
+        ShortcutAction::PushToTalk => Some(format!("Hold to talk · {ptt_delay_ms} ms release")),
+        ShortcutAction::StopAllSounds => Some("Soundboard · Phase 5".to_owned()),
+        _ => None,
+    }
+}
+
+fn row_divider(ui: &mut Ui, tokens: &ThemeTokens, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [
+            pos2(rect.left(), rect.center().y),
+            pos2(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.0, tokens.border_subtle),
+    );
+}
+
 fn shortcut_row(ui: &mut Ui, state: &mut UiState, action: ShortcutAction, disabled: bool) {
     let tokens = state.tokens;
     let bound = state
@@ -136,64 +160,52 @@ fn shortcut_row(ui: &mut Ui, state: &mut UiState, action: ShortcutAction, disabl
         .get(action)
         .map(|c| c.display_string());
     let is_recording = state.recording_action == Some(action);
+    let subtitle = action_subtitle(action, state.config.shortcuts.ptt_release_delay_ms);
 
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(action.display_label())
-                .font(font_medium(13.0))
-                .color(if disabled { tokens.faint } else { tokens.fg }),
-        );
-        if disabled {
-            ui.label(
-                egui::RichText::new("Soon")
-                    .font(font_semibold(10.5))
-                    .color(tokens.faint),
-            );
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            match keybind_chip(ui, &tokens, bound.as_deref(), is_recording, disabled) {
-                KeybindAction::None => {}
-                KeybindAction::StartRecording => {
-                    state.set_recording_action(Some(action));
-                }
-                KeybindAction::CancelRecording => {
-                    state.set_recording_action(None);
-                }
-                KeybindAction::Clear => {
-                    state.config.shortcuts.clear_binding(action);
-                    if action == ShortcutAction::PushToTalk {
-                        state.send_engine(EngineCommand::SetPushToTalkMode {
-                            enabled: false,
-                            release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
-                        });
-                    }
-                    state.shortcut_conflict_notice = None;
-                    state.mark_config_dirty();
-                }
-            }
-        });
-    });
-
-    if action == ShortcutAction::PushToTalk && bound.is_some() {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Release delay")
-                    .font(font_regular(12.0))
-                    .color(tokens.muted),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 44.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{} ms",
-                        state.config.shortcuts.ptt_release_delay_ms
-                    ))
-                    .font(font_mono_medium(12.0))
-                    .color(tokens.muted),
+                    egui::RichText::new(action.display_label())
+                        .font(font_medium(13.0))
+                        .color(if disabled { tokens.faint } else { tokens.fg }),
                 );
+                if let Some(sub) = subtitle {
+                    ui.label(
+                        egui::RichText::new(sub)
+                            .font(font_mono_medium(11.0))
+                            .color(tokens.faint),
+                    );
+                }
             });
-        });
-    }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                match keybind_chip(ui, &tokens, bound.as_deref(), is_recording, disabled) {
+                    KeybindAction::None => {}
+                    KeybindAction::StartRecording => {
+                        state.set_recording_action(Some(action));
+                    }
+                    KeybindAction::CancelRecording => {
+                        state.set_recording_action(None);
+                    }
+                    KeybindAction::Clear => {
+                        state.config.shortcuts.clear_binding(action);
+                        if action == ShortcutAction::PushToTalk {
+                            state.send_engine(EngineCommand::SetPushToTalkMode {
+                                enabled: false,
+                                release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
+                            });
+                        }
+                        state.shortcut_conflict_notice = None;
+                        state.mark_config_dirty();
+                    }
+                }
+            });
+        },
+    );
 }
 
 pub fn show(ui: &mut Ui, state: &mut UiState) {
@@ -208,25 +220,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             &mut state.shortcuts_sub_tab,
             &[
                 (ShortcutsSubTab::System, "System shortcuts"),
-                (ShortcutsSubTab::MyShortcuts, "My shortcuts (Soon)"),
+                (ShortcutsSubTab::MyShortcuts, "My shortcuts · Soon"),
             ],
             false,
         );
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clear_btn = egui::Button::new(
-                egui::RichText::new("Clear all")
-                    .font(font_medium(12.5))
-                    .color(tokens.muted),
-            )
-            .fill(tokens.surface_2)
-            .stroke(Stroke::new(1.0, tokens.border))
-            .corner_radius(CornerRadius::same(8));
-            let resp = ui.add(clear_btn);
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if resp.clicked() {
+            if ghost_button(ui, &tokens, "Clear all") {
                 state.set_recording_action(None);
                 state.config.shortcuts.clear_all();
                 state.shortcut_conflict_notice = None;
@@ -239,34 +239,38 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
         });
     });
 
-    ui.add_space(8.0);
+    ui.add_space(12.0);
     ui.label(
         egui::RichText::new(
-            "Global shortcuts work in the background and in games without blocking your keys.",
+            "Global shortcuts work in the background and in games without blocking your keys. Click any button to record.",
         )
-        .font(font_regular(12.5))
+        .font(font_regular(13.0))
         .color(tokens.muted),
     );
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
-    if let Some(notice) = &state.shortcut_conflict_notice {
+    if let Some(notice) = state.shortcut_conflict_notice.clone() {
+        let full_w = ui.available_width();
         Frame::new()
             .fill(tokens.amber_soft)
             .stroke(Stroke::new(1.0, tokens.amber))
             .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(12, 8))
+            .inner_margin(Margin::symmetric(12, 9))
             .show(ui, |ui| {
+                ui.set_width((full_w - 24.0).max(200.0));
                 ui.label(
                     egui::RichText::new(notice)
                         .font(font_medium(12.5))
                         .color(tokens.fg),
                 );
             });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
     }
 
     if state.shortcuts_sub_tab == ShortcutsSubTab::MyShortcuts {
+        let full_w = ui.available_width();
         card_frame(&tokens).show(ui, |ui| {
+            ui.set_width((full_w - 32.0).max(200.0));
             ui.label(
                 egui::RichText::new("My shortcuts")
                     .font(font_semibold(14.0))
@@ -275,45 +279,48 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(
-                    "Soundboard clip and custom preset hotkeys will appear here in Phase 5.",
+                    "Per-soundboard clip triggers and custom voice preset shortcuts will appear here in Phase 5.",
                 )
-                .font(font_regular(12.5))
+                .font(font_regular(13.0))
                 .color(tokens.muted),
             );
         });
         return;
     }
 
-    ui.columns(2, |cols| {
-        cols[0].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[0], |ui| {
-            for (idx, &action) in ShortcutAction::MVP_SYSTEM_ACTIONS[..7].iter().enumerate() {
-                if idx > 0 {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(8.0);
+    two_column_row(
+        ui,
+        14.0,
+        |ui, col_w| {
+            shortcut_card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 28.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (idx, &action) in ShortcutAction::MVP_SYSTEM_ACTIONS[..7].iter().enumerate() {
+                    if idx > 0 {
+                        row_divider(ui, &tokens, inner_w);
+                    }
+                    shortcut_row(ui, state, action, false);
                 }
-                shortcut_row(ui, state, action, false);
-            }
-        });
-
-        cols[1].set_min_width(240.0);
-        card_frame(&tokens).show(&mut cols[1], |ui| {
-            for (idx, &action) in ShortcutAction::MVP_SYSTEM_ACTIONS[7..].iter().enumerate() {
-                if idx > 0 {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                }
-                shortcut_row(ui, state, action, false);
-            }
-
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(8.0);
-            dimmed_group(ui, false, |ui| {
-                shortcut_row(ui, state, ShortcutAction::StopAllSounds, true);
             });
-        });
-    });
+        },
+        |ui, col_w| {
+            shortcut_card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 28.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (idx, &action) in ShortcutAction::MVP_SYSTEM_ACTIONS[7..].iter().enumerate() {
+                    if idx > 0 {
+                        row_divider(ui, &tokens, inner_w);
+                    }
+                    shortcut_row(ui, state, action, false);
+                }
+
+                row_divider(ui, &tokens, inner_w);
+                dimmed_group(ui, false, |ui| {
+                    shortcut_row(ui, state, ShortcutAction::StopAllSounds, true);
+                });
+            });
+        },
+    );
 }
