@@ -1,6 +1,8 @@
 use crate::state::UiState;
 use crate::theme::{font_medium, font_regular, font_semibold};
-use crate::widgets::cards::{card_frame, dimmed_group, segmented_control, two_column_row};
+use crate::widgets::cards::{
+    card_frame, dimmed_group, flex_control_row, segmented_control, two_column_row,
+};
 use crate::widgets::meter::segmented_meter;
 use crate::widgets::slider::styled_slider;
 use crate::widgets::toggle::pill_switch;
@@ -40,7 +42,7 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
             .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
-                ui.set_width((full_w - 28.0).max(200.0));
+                ui.set_width((full_w - 30.0).max(200.0));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(
@@ -247,11 +249,11 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 }
 
                 let sink_name = state
-                    .config
-                    .virtual_device_id
-                    .as_deref()
-                    .and_then(|id| state.inventory.find_render(id))
-                    .or_else(|| state.inventory.detect_virtual_sink())
+                    .inventory
+                    .resolve_virtual_sink(
+                        state.config.virtual_device_id.as_deref(),
+                        state.config.virtual_sink_explicit,
+                    )
                     .map(|d| d.name.as_str())
                     .unwrap_or("CABLE Input");
 
@@ -259,10 +261,15 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     vec2(inner_w, 18.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Your voice goes out through {sink_name}."))
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!(
+                                    "Your voice goes out through {sink_name}."
+                                ))
                                 .font(font_regular(12.5))
                                 .color(tokens.muted),
+                            )
+                            .truncate(),
                         );
                     },
                 );
@@ -298,13 +305,21 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 ui.set_min_height(152.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
 
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Noise reduction")
-                            .font(font_semibold(14.0))
-                            .color(tokens.fg),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                flex_control_row(
+                    ui,
+                    38.0,
+                    22.0,
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Noise reduction")
+                                    .font(font_semibold(14.0))
+                                    .color(tokens.fg),
+                            )
+                            .truncate(),
+                        );
+                    },
+                    |ui| {
                         if pill_switch(ui, &tokens, &mut state.config.noise_reduction_enabled)
                             .changed()
                         {
@@ -313,8 +328,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                             ));
                             state.mark_config_dirty();
                         }
-                    });
-                });
+                    },
+                );
 
                 ui.label(
                     egui::RichText::new(
@@ -381,13 +396,21 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 ui.set_min_height(152.0);
                 ui.spacing_mut().item_spacing.y = 12.0;
 
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Noise gate")
-                            .font(font_semibold(14.0))
-                            .color(tokens.fg),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                flex_control_row(
+                    ui,
+                    38.0,
+                    22.0,
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Noise gate")
+                                    .font(font_semibold(14.0))
+                                    .color(tokens.fg),
+                            )
+                            .truncate(),
+                        );
+                    },
+                    |ui| {
                         if pill_switch(ui, &tokens, &mut state.config.noise_gate.enabled).changed()
                         {
                             state.send_engine(EngineCommand::SetNoiseGate {
@@ -396,8 +419,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                             });
                             state.mark_config_dirty();
                         }
-                    });
-                });
+                    },
+                );
 
                 ui.label(
                     egui::RichText::new(
@@ -430,21 +453,29 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     }
                 });
 
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Bypass Windows audio effects")
-                            .font(font_regular(13.0))
-                            .color(tokens.muted),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                flex_control_row(
+                    ui,
+                    38.0,
+                    22.0,
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Bypass Windows audio effects")
+                                    .font(font_regular(13.0))
+                                    .color(tokens.muted),
+                            )
+                            .truncate(),
+                        );
+                    },
+                    |ui| {
                         if pill_switch(ui, &tokens, &mut state.config.bypass_windows_fx).changed() {
                             state.send_engine(EngineCommand::SetBypassWindowsFx(
                                 state.config.bypass_windows_fx,
                             ));
                             state.mark_config_dirty();
                         }
-                    });
-                });
+                    },
+                );
             });
         },
     );

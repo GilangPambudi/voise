@@ -243,7 +243,12 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     .config
                     .virtual_device_id
                     .as_deref()
-                    .and_then(|id| state.inventory.find_render(id))
+                    .and_then(|id| {
+                        state
+                            .inventory
+                            .resolve_virtual_sink(Some(id), state.config.virtual_sink_explicit)
+                            .filter(|_| state.inventory.find_render(id).is_some())
+                    })
                     .map(|d| d.name.clone())
                     .unwrap_or_else(|| {
                         state
@@ -286,6 +291,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     });
 
                 if sink_changed && next_sink != state.config.virtual_device_id {
+                    state.config.virtual_sink_explicit = next_sink.is_some();
                     state.config.virtual_device_id = next_sink.clone();
                     state.send_engine(EngineCommand::SetVirtualOutputDevice(next_sink));
                     state.mark_config_dirty();

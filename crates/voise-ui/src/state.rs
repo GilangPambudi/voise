@@ -241,6 +241,17 @@ impl UiState {
             match event {
                 EngineEvent::DevicesUpdated(inv) => {
                     self.inventory = inv;
+                    let replacement = self
+                        .inventory
+                        .stale_virtual_sink_replacement(
+                            self.config.virtual_device_id.as_deref(),
+                            self.config.virtual_sink_explicit,
+                        )
+                        .map(|d| d.id.clone());
+                    if let Some(id) = replacement {
+                        self.config.virtual_device_id = Some(id);
+                        self.mark_config_dirty();
+                    }
                 }
                 EngineEvent::RouteStatusChanged(status) => {
                     self.route_status = status;

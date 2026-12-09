@@ -600,6 +600,7 @@ mod windows_runner {
                                         flap = 0;
                                     }
                                     EngineCommand::SetVirtualOutputDevice(id) => {
+                                        persist.config.virtual_sink_explicit = id.is_some();
                                         persist.config.virtual_device_id = id;
                                         virtual_render = None;
                                         needs_rebuild = true;
@@ -823,12 +824,11 @@ mod windows_runner {
                                 let mic_missing = persist.config.input_device_id.is_some()
                                     && resolved_cap.is_none();
 
-                                let resolved_virt = persist
-                                    .config
-                                    .virtual_device_id
-                                    .as_deref()
-                                    .and_then(|id| inventory.find_render(id))
-                                    .or_else(|| inventory.detect_virtual_sink())
+                                let resolved_virt = inventory
+                                    .resolve_virtual_sink(
+                                        persist.config.virtual_device_id.as_deref(),
+                                        persist.config.virtual_sink_explicit,
+                                    )
                                     .map(|d| d.id.clone());
 
                                 let resolved_mon = inventory

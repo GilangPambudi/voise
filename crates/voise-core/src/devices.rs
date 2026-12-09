@@ -41,6 +41,35 @@ impl DeviceInventory {
             .or(Some(first))
     }
 
+    pub fn resolve_virtual_sink(
+        &self,
+        configured_id: Option<&str>,
+        explicit: bool,
+    ) -> Option<&AudioDeviceInfo> {
+        let configured = configured_id.and_then(|id| self.find_render(id));
+        match configured {
+            Some(dev) if !explicit && Self::is_multichannel_cable_name(&dev.name) => {
+                match self.detect_virtual_sink() {
+                    Some(best) if !Self::is_multichannel_cable_name(&best.name) => Some(best),
+                    _ => Some(dev),
+                }
+            }
+            Some(dev) => Some(dev),
+            None => self.detect_virtual_sink(),
+        }
+    }
+
+    pub fn stale_virtual_sink_replacement(
+        &self,
+        configured_id: Option<&str>,
+        explicit: bool,
+    ) -> Option<&AudioDeviceInfo> {
+        let id = configured_id?;
+        self.find_render(id)?;
+        let resolved = self.resolve_virtual_sink(Some(id), explicit)?;
+        (resolved.id != id).then_some(resolved)
+    }
+
     fn is_multichannel_cable_name(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         lower.contains("16 ch") || lower.contains("16ch")
@@ -264,6 +293,79 @@ mod tests {
             legacy.detect_virtual_sink().map(|d| d.id.as_str()),
             Some("old")
         );
+    }
+
+    fn cable_pair_inventory() -> DeviceInventory {
+        DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render_dev("hp", "Headphones (Realtek(R) Audio)", true),
+                render_dev("c16", "CABLE In 16ch (VB-Audio Virtual Cable)", false),
+                render_dev("c2", "CABLE Input (VB-Audio Virtual Cable)", false),
+            ],
+        }
+    }
+
+    #[test]
+    fn stale_multichannel_sink_is_replaced_by_two_channel_cable() {
+        let inv = cable_pair_inventory();
+        assert_eq!(
+            inv.resolve_virtual_sink(Some("c16"), false)
+                .map(|d| d.id.as_str()),
+            Some("c2")
+        );
+        assert_eq!(
+            inv.stale_virtual_sink_replacement(Some("c16"), false)
+                .map(|d| d.id.as_str()),
+            Some("c2")
+        );
+    }
+
+    #[test]
+    fn explicit_multichannel_sink_is_kept() {
+        let inv = cable_pair_inventory();
+        assert_eq!(
+            inv.resolve_virtual_sink(Some("c16"), true)
+                .map(|d| d.id.as_str()),
+            Some("c16")
+        );
+        assert!(inv.stale_virtual_sink_replacement(Some("c16"), true).is_none());
+    }
+
+    #[test]
+    fn multichannel_sink_stays_when_no_two_channel_cable_exists() {
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![render_dev("c16", "CABLE In 16 Ch (VB-Audio Virtual Cable)", false)],
+        };
+        assert_eq!(
+            inv.resolve_virtual_sink(Some("c16"), false)
+                .map(|d| d.id.as_str()),
+            Some("c16")
+        );
+        assert!(inv.stale_virtual_sink_replacement(Some("c16"), false).is_none());
+    }
+
+    #[test]
+    fn virtual_sink_resolution_handles_two_channel_missing_and_auto() {
+        let inv = cable_pair_inventory();
+        assert_eq!(
+            inv.resolve_virtual_sink(Some("c2"), false)
+                .map(|d| d.id.as_str()),
+            Some("c2")
+        );
+        assert!(inv.stale_virtual_sink_replacement(Some("c2"), false).is_none());
+        assert_eq!(
+            inv.resolve_virtual_sink(None, false).map(|d| d.id.as_str()),
+            Some("c2")
+        );
+        assert_eq!(
+            inv.resolve_virtual_sink(Some("gone"), false)
+                .map(|d| d.id.as_str()),
+            Some("c2")
+        );
+        assert!(inv.stale_virtual_sink_replacement(Some("gone"), false).is_none());
+        assert!(inv.stale_virtual_sink_replacement(None, false).is_none());
     }
 
     #[test]
