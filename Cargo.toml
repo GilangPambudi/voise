@@ -5,6 +5,7 @@ members = [
     "crates/voise-dsp",
     "crates/voise-audio",
     "crates/voise-ui",
+    "apps/voise",
 ]
 
 [workspace.package]
@@ -15,24 +16,32 @@ license = "MIT"
 [workspace.dependencies]
 voise-core = { path = "crates/voise-core" }
 voise-dsp = { path = "crates/voise-dsp" }
+voise-audio = { path = "crates/voise-audio" }
+voise-ui = { path = "crates/voise-ui" }
 
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.2"
 directories = "6.0"
 thiserror = "2.0"
 log = "0.4"
+simplelog = "0.12"
 crossbeam-channel = "0.5"
 rtrb = "0.4"
 nnnoiseless = { version = "0.5.2", default-features = false }
 deep-filter-rt = "0.2"
 ndarray = "0.17"
 wasapi = "0.28"
+mimalloc = { version = "0.1", default-features = false }
+libmimalloc-sys = { version = "0.1", features = ["extended"] }
+tray-icon = { version = "0.28", default-features = false }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",

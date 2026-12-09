@@ -4,9 +4,21 @@ use egui::Context;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voise_core::{
-    AtomicTelemetry, DeviceInventory, EngineCommand, EngineEvent, KeyCombo, ModelLoadState,
-    RouteStatus, ShortcutAction, ThemeMode, VoiseConfig,
+    AtomicTelemetry, DenoiserEngine, DeviceInventory, EngineCommand, EngineEvent, KeyCombo,
+    ModelLoadState, PresetId, RouteStatus, ShortcutAction, ThemeMode, VoiseConfig,
 };
+
+#[derive(Debug, Clone)]
+pub enum HostUiSync {
+    SetEnginePower(bool),
+    SetMuted(bool),
+    SetPttActive(bool),
+    SetHearMyself(bool),
+    SetNoiseReductionEnabled(bool),
+    SetDenoiserEngine(DenoiserEngine),
+    SetPreset(PresetId),
+    ForceQuit,
+}
 
 pub enum UiOutboundAction {
     Engine(EngineCommand),
@@ -191,5 +203,39 @@ impl UiState {
                 self.apply_recorded_combo(combo);
             }
         }
+    }
+
+    pub fn apply_host_sync(&mut self, msg: HostUiSync) -> bool {
+        match msg {
+            HostUiSync::SetEnginePower(power) => {
+                self.config.engine_power = power;
+                self.last_saved_config.engine_power = power;
+            }
+            HostUiSync::SetMuted(muted) => {
+                self.muted = muted;
+            }
+            HostUiSync::SetPttActive(active) => {
+                self.ptt_active = active;
+            }
+            HostUiSync::SetHearMyself(enabled) => {
+                self.hear_myself = enabled;
+            }
+            HostUiSync::SetNoiseReductionEnabled(enabled) => {
+                self.config.noise_reduction_enabled = enabled;
+                self.last_saved_config.noise_reduction_enabled = enabled;
+            }
+            HostUiSync::SetDenoiserEngine(engine) => {
+                self.config.denoiser_engine = engine;
+                self.last_saved_config.denoiser_engine = engine;
+            }
+            HostUiSync::SetPreset(preset) => {
+                self.config.active_preset = preset;
+                self.last_saved_config.active_preset = preset;
+            }
+            HostUiSync::ForceQuit => {
+                return true;
+            }
+        }
+        false
     }
 }

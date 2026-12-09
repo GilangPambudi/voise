@@ -1,0 +1,27 @@
+[package]
+name = "voise"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "voise"
+path = "src/main.rs"
+
+[dependencies]
+voise-core.workspace = true
+voise-audio.workspace = true
+voise-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+crossbeam-channel.workspace = true
+directories.workspace = true
+log.workspace = true
+simplelog.workspace = true
+mimalloc.workspace = true
+libmimalloc-sys.workspace = true
+tray-icon.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+windows-core.workspace = true

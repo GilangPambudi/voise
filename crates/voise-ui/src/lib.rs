@@ -6,7 +6,7 @@ pub mod theme;
 pub mod views;
 pub mod widgets;
 
-pub use state::UiOutboundAction;
+pub use state::{HostUiSync, UiOutboundAction};
 pub use theme::BundledFonts;
 
 use crate::state::{AppTab, AudioMode, UiState};
@@ -25,6 +25,8 @@ use voise_core::{
 
 pub struct VoiseUiApp {
     state: UiState,
+    host_sync_rx: Option<Receiver<HostUiSync>>,
+    force_quit: bool,
 }
 
 impl VoiseUiApp {
@@ -48,7 +50,14 @@ impl VoiseUiApp {
                 recorded_combo_rx,
                 tokens,
             ),
+            host_sync_rx: None,
+            force_quit: false,
         }
+    }
+
+    pub fn with_host_sync(mut self, host_sync_rx: Receiver<HostUiSync>) -> Self {
+        self.host_sync_rx = Some(host_sync_rx);
+        self
     }
 
     fn draw_top_tabs(&mut self, ui: &mut Ui) {
@@ -155,9 +164,17 @@ impl VoiseUiApp {
 impl eframe::App for VoiseUiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.poll_channels();
+        if let Some(rx) = &self.host_sync_rx {
+            while let Ok(sync_msg) = rx.try_recv() {
+                if self.state.apply_host_sync(sync_msg) {
+                    self.force_quit = true;
+                    ui.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
         self.state.flush_debounced_save();
 
-        if ui.input(|i| i.viewport().close_requested()) {
+        if ui.input(|i| i.viewport().close_requested()) && !self.force_quit {
             if self.state.config.close_to_tray {
                 ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.state.send_action(UiOutboundAction::RequestHideToTray);

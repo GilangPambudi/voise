@@ -1,0 +1,612 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod hotkeys;
+mod icons;
+mod memory;
+mod startup;
+mod tray;
+
+use crossbeam_channel::{Receiver, Sender, select, tick};
+use directories::ProjectDirs;
+use hotkeys::{HotkeyEvent, HotkeyListener};
+use log::{LevelFilter, info, warn};
+use simplelog::{Config as LogConfig, WriteLogger};
+use std::fs::{self, OpenOptions};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::Duration;
+use tray::{
+    MENU_ID_ENGINE_DF3, MENU_ID_ENGINE_RNNOISE, MENU_ID_MUTE, MENU_ID_NOISE_REDUCTION,
+    MENU_ID_QUIT, MENU_ID_SHOW_HIDE, TrayHandle, TrayVisualState,
+};
+use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+use voise_audio::AudioEngineHandle;
+use voise_core::{
+    AtomicTelemetry, DenoiserEngine, EngineCommand, EngineEvent, KeyCombo, ShortcutAction,
+    VoiseConfig,
+};
+use voise_ui::{BundledFonts, HostUiSync, UiOutboundAction, VoiseUiApp};
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+const BUNDLED_FONTS: BundledFonts = BundledFonts {
+    figtree_regular: include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+    figtree_medium: include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
+    figtree_semibold: include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+    figtree_bold: include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
+    jetbrains_mono_regular: include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    jetbrains_mono_medium: include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+};
+
+#[cfg(target_os = "windows")]
+struct SingleInstanceGuard {
+    handle: windows::Win32::Foundation::HANDLE,
+}
+
+#[cfg(target_os = "windows")]
+impl SingleInstanceGuard {
+    fn acquire() -> Option<Self> {
+        use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+        use windows::Win32::System::Threading::CreateMutexW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        };
+        use windows_core::PCWSTR;
+
+        let mutex_name: Vec<u16> = "Local\\VoiseSingleInstanceMutex\0".encode_utf16().collect();
+        let handle = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) }.ok()?;
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            let _ = unsafe { CloseHandle(handle) };
+            let title: Vec<u16> = "Voise\0".encode_utf16().collect();
+            if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) }
+                && !hwnd.is_invalid()
+            {
+                let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+                let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+                let _ = unsafe { SetForegroundWindow(hwnd) };
+            }
+            return None;
+        }
+        Some(Self { handle })
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.handle) };
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+struct SingleInstanceGuard;
+
+#[cfg(not(target_os = "windows"))]
+impl SingleInstanceGuard {
+    fn acquire() -> Option<Self> {
+        Some(Self)
+    }
+}
+
+fn init_logging() {
+    let Some(dirs) = ProjectDirs::from("dev", "pambudi", "Voise") else {
+        return;
+    };
+    let log_dir = dirs.data_local_dir().join("logs");
+    if fs::create_dir_all(&log_dir).is_err() {
+        return;
+    }
+    let log_path = log_dir.join("voise.log");
+    let truncate = fs::metadata(&log_path)
+        .map(|m| m.len() > 5 * 1024 * 1024)
+        .unwrap_or(false);
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!truncate)
+        .truncate(truncate)
+        .open(&log_path);
+    if let Ok(f) = file {
+        let _ = WriteLogger::init(LevelFilter::Info, LogConfig::default(), f);
+    }
+}
+
+struct CoordinatorArgs {
+    config: VoiseConfig,
+    config_path: Option<PathBuf>,
+    window_visible: bool,
+    telemetry: Arc<AtomicTelemetry>,
+    shared_shortcuts: Arc<RwLock<voise_core::ShortcutMap>>,
+    recording_shortcut: Arc<AtomicBool>,
+    audio: Option<AudioEngineHandle>,
+    tray: Option<TrayHandle>,
+    egui_ctx: egui::Context,
+    outbound_rx: Receiver<UiOutboundAction>,
+    hotkey_rx: Receiver<HotkeyEvent>,
+    host_sync_tx: Sender<HostUiSync>,
+    shutdown_rx: Receiver<()>,
+}
+
+fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
+    thread::Builder::new()
+        .name("voise-coordinator".to_owned())
+        .spawn(move || {
+            let mut config = args.config;
+            let config_path = args.config_path;
+            let mut window_visible = args.window_visible;
+            let mut muted = false;
+            let mut hear_myself = false;
+            let audio = args.audio;
+            let tray = args.tray;
+            let egui_ctx = args.egui_ctx;
+            let tray_events = TrayIconEvent::receiver();
+            let menu_events = MenuEvent::receiver();
+            let mem_tick = tick(Duration::from_secs(1));
+
+            let send_audio = |cmd: EngineCommand| {
+                if let Some(engine) = audio.as_ref() {
+                    engine.send(cmd);
+                }
+            };
+
+            let persist_config = |cfg: &VoiseConfig| {
+                if let Some(path) = config_path.as_deref()
+                    && let Err(err) = cfg.save_to_path(path)
+                {
+                    warn!("failed to save config: {err}");
+                }
+            };
+
+            let sync_tray = |cfg: &VoiseConfig, is_muted: bool| {
+                if let Some(handle) = tray.as_ref() {
+                    handle.sync(TrayVisualState {
+                        engine_power: cfg.engine_power,
+                        muted: is_muted,
+                        noise_reduction_enabled: cfg.noise_reduction_enabled,
+                        denoiser_engine: cfg.denoiser_engine,
+                    });
+                }
+            };
+
+            let show_window = |visible: &mut bool| {
+                *visible = true;
+                egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                egui_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                egui_ctx.request_repaint();
+            };
+
+            let hide_window = |visible: &mut bool| {
+                *visible = false;
+                egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                memory::trim_allocator();
+            };
+
+            let request_quit = |sync_tx: &Sender<HostUiSync>| {
+                let _ = sync_tx.try_send(HostUiSync::ForceQuit);
+                egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                egui_ctx.request_repaint();
+            };
+
+            args.telemetry.set_working_set_mb(memory::working_set_mb());
+
+            loop {
+                select! {
+                    recv(args.shutdown_rx) -> _ => {
+                        break;
+                    }
+                    recv(mem_tick) -> _ => {
+                        args.telemetry.set_working_set_mb(memory::working_set_mb());
+                    }
+                    recv(args.outbound_rx) -> msg => {
+                        let Ok(action) = msg else {
+                            break;
+                        };
+                        match action {
+                            UiOutboundAction::Engine(cmd) => {
+                                match &cmd {
+                                    EngineCommand::SetEnginePower(p) => {
+                                        config.engine_power = *p;
+                                        sync_tray(&config, muted);
+                                    }
+                                    EngineCommand::SetMuted(m) => {
+                                        muted = *m;
+                                        sync_tray(&config, muted);
+                                    }
+                                    EngineCommand::SetHearMyself(h) => {
+                                        hear_myself = *h;
+                                    }
+                                    EngineCommand::SetNoiseReductionEnabled(n) => {
+                                        config.noise_reduction_enabled = *n;
+                                        sync_tray(&config, muted);
+                                    }
+                                    EngineCommand::SetDenoiserEngine(e) => {
+                                        config.denoiser_engine = *e;
+                                        sync_tray(&config, muted);
+                                    }
+                                    EngineCommand::SetPreset(p) => {
+                                        config.active_preset = *p;
+                                    }
+                                    _ => {}
+                                }
+                                send_audio(cmd);
+                            }
+                            UiOutboundAction::SaveConfig(next_cfg) => {
+                                config = next_cfg;
+                                if let Ok(mut guard) = args.shared_shortcuts.write() {
+                                    *guard = config.shortcuts.clone();
+                                }
+                                sync_tray(&config, muted);
+                                persist_config(&config);
+                            }
+                            UiOutboundAction::SetRecordingShortcut(rec) => {
+                                args.recording_shortcut.store(rec, Ordering::Release);
+                            }
+                            UiOutboundAction::SetLaunchAtStartup(enabled) => {
+                                config.launch_at_startup = enabled;
+                                if let Err(err) = startup::set_launch_at_startup(enabled) {
+                                    warn!("failed to update startup registry: {err}");
+                                }
+                                persist_config(&config);
+                            }
+                            UiOutboundAction::RequestHideToTray => {
+                                hide_window(&mut window_visible);
+                            }
+                            UiOutboundAction::RequestQuit => {
+                                request_quit(&args.host_sync_tx);
+                            }
+                        }
+                    }
+                    recv(args.hotkey_rx) -> msg => {
+                        let Ok(ev) = msg else {
+                            continue;
+                        };
+                        match ev {
+                            HotkeyEvent::PttChanged(active) => {
+                                send_audio(EngineCommand::SetPushToTalkActive(active));
+                                let _ = args.host_sync_tx.try_send(HostUiSync::SetPttActive(active));
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                            HotkeyEvent::Action(action) => {
+                                match action {
+                                    ShortcutAction::SwapPreset => {
+                                        config.active_preset = config.active_preset.toggle();
+                                        let eq = config.active_eq();
+                                        send_audio(EngineCommand::SetPreset(config.active_preset));
+                                        send_audio(EngineCommand::SetEq(eq));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetPreset(config.active_preset));
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::ProcessingOn => {
+                                        config.engine_power = true;
+                                        send_audio(EngineCommand::SetEnginePower(true));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetEnginePower(true));
+                                        sync_tray(&config, muted);
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::ProcessingOff => {
+                                        config.engine_power = false;
+                                        send_audio(EngineCommand::SetEnginePower(false));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetEnginePower(false));
+                                        sync_tray(&config, muted);
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::ProcessingToggle => {
+                                        config.engine_power = !config.engine_power;
+                                        send_audio(EngineCommand::SetEnginePower(
+                                            config.engine_power,
+                                        ));
+                                        let _ = args.host_sync_tx.try_send(
+                                            HostUiSync::SetEnginePower(config.engine_power),
+                                        );
+                                        sync_tray(&config, muted);
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::HearMyselfOn => {
+                                        hear_myself = true;
+                                        send_audio(EngineCommand::SetHearMyself(true));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetHearMyself(true));
+                                    }
+                                    ShortcutAction::HearMyselfOff => {
+                                        hear_myself = false;
+                                        send_audio(EngineCommand::SetHearMyself(false));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetHearMyself(false));
+                                    }
+                                    ShortcutAction::HearMyselfToggle => {
+                                        hear_myself = !hear_myself;
+                                        send_audio(EngineCommand::SetHearMyself(hear_myself));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetHearMyself(hear_myself));
+                                    }
+                                    ShortcutAction::NoiseReductionToggle => {
+                                        config.noise_reduction_enabled =
+                                            !config.noise_reduction_enabled;
+                                        send_audio(EngineCommand::SetNoiseReductionEnabled(
+                                            config.noise_reduction_enabled,
+                                        ));
+                                        let _ = args.host_sync_tx.try_send(
+                                            HostUiSync::SetNoiseReductionEnabled(
+                                                config.noise_reduction_enabled,
+                                            ),
+                                        );
+                                        sync_tray(&config, muted);
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::SwitchDenoiser => {
+                                        config.denoiser_engine = config.denoiser_engine.toggle();
+                                        send_audio(EngineCommand::SetDenoiserEngine(
+                                            config.denoiser_engine,
+                                        ));
+                                        let _ = args.host_sync_tx.try_send(
+                                            HostUiSync::SetDenoiserEngine(config.denoiser_engine),
+                                        );
+                                        sync_tray(&config, muted);
+                                        persist_config(&config);
+                                    }
+                                    ShortcutAction::MuteToggle => {
+                                        muted = !muted;
+                                        send_audio(EngineCommand::SetMuted(muted));
+                                        let _ = args
+                                            .host_sync_tx
+                                            .try_send(HostUiSync::SetMuted(muted));
+                                        sync_tray(&config, muted);
+                                    }
+                                    ShortcutAction::BringToFront => {
+                                        show_window(&mut window_visible);
+                                    }
+                                    ShortcutAction::PushToTalk | ShortcutAction::StopAllSounds => {}
+                                }
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                        }
+                    }
+                    recv(tray_events) -> msg => {
+                        if let Ok(TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }) = msg
+                        {
+                            if window_visible {
+                                hide_window(&mut window_visible);
+                            } else {
+                                show_window(&mut window_visible);
+                            }
+                        }
+                    }
+                    recv(menu_events) -> msg => {
+                        let Ok(ev) = msg else {
+                            continue;
+                        };
+                        match ev.id.as_ref() {
+                            MENU_ID_SHOW_HIDE => {
+                                if window_visible {
+                                    hide_window(&mut window_visible);
+                                } else {
+                                    show_window(&mut window_visible);
+                                }
+                            }
+                            MENU_ID_MUTE => {
+                                muted = !muted;
+                                send_audio(EngineCommand::SetMuted(muted));
+                                let _ = args.host_sync_tx.try_send(HostUiSync::SetMuted(muted));
+                                sync_tray(&config, muted);
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                            MENU_ID_NOISE_REDUCTION => {
+                                config.noise_reduction_enabled = !config.noise_reduction_enabled;
+                                send_audio(EngineCommand::SetNoiseReductionEnabled(
+                                    config.noise_reduction_enabled,
+                                ));
+                                let _ = args.host_sync_tx.try_send(
+                                    HostUiSync::SetNoiseReductionEnabled(
+                                        config.noise_reduction_enabled,
+                                    ),
+                                );
+                                sync_tray(&config, muted);
+                                persist_config(&config);
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                            MENU_ID_ENGINE_RNNOISE => {
+                                config.denoiser_engine = DenoiserEngine::Rnnoise;
+                                send_audio(EngineCommand::SetDenoiserEngine(
+                                    DenoiserEngine::Rnnoise,
+                                ));
+                                let _ = args.host_sync_tx.try_send(HostUiSync::SetDenoiserEngine(
+                                    DenoiserEngine::Rnnoise,
+                                ));
+                                sync_tray(&config, muted);
+                                persist_config(&config);
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                            MENU_ID_ENGINE_DF3 => {
+                                config.denoiser_engine = DenoiserEngine::DeepFilterNet3;
+                                send_audio(EngineCommand::SetDenoiserEngine(
+                                    DenoiserEngine::DeepFilterNet3,
+                                ));
+                                let _ = args.host_sync_tx.try_send(HostUiSync::SetDenoiserEngine(
+                                    DenoiserEngine::DeepFilterNet3,
+                                ));
+                                sync_tray(&config, muted);
+                                persist_config(&config);
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
+                            MENU_ID_QUIT => {
+                                request_quit(&args.host_sync_tx);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            drop(tray);
+            if let Some(engine) = audio {
+                engine.shutdown();
+            }
+        })
+        .expect("spawn coordinator thread")
+}
+
+fn main() -> eframe::Result {
+    let Some(_instance_guard) = SingleInstanceGuard::acquire() else {
+        return Ok(());
+    };
+
+    init_logging();
+    info!("starting Voise");
+
+    let config_path = VoiseConfig::default_config_path();
+    let initial_config = match config_path.as_deref() {
+        Some(path) => {
+            let loaded = VoiseConfig::load_from_path(path);
+            if let Some(backup) = loaded.recovered_from_corrupt {
+                warn!("corrupt config backed up to {}", backup.display());
+            }
+            loaded.config
+        }
+        None => VoiseConfig::default(),
+    };
+
+    let start_hidden =
+        std::env::args().any(|a| a == "--minimized") && initial_config.start_minimized;
+
+    let telemetry = Arc::new(AtomicTelemetry::new());
+    let shared_shortcuts = Arc::new(RwLock::new(initial_config.shortcuts.clone()));
+    let recording_shortcut = Arc::new(AtomicBool::new(false));
+
+    let (engine_event_tx, engine_event_rx) = crossbeam_channel::bounded::<EngineEvent>(64);
+    let (outbound_tx, outbound_rx) = crossbeam_channel::bounded::<UiOutboundAction>(64);
+    let (recorded_combo_tx, recorded_combo_rx) = crossbeam_channel::bounded::<KeyCombo>(16);
+    let (hotkey_tx, hotkey_rx) = crossbeam_channel::bounded::<HotkeyEvent>(64);
+    let (host_sync_tx, host_sync_rx) = crossbeam_channel::bounded::<HostUiSync>(64);
+    let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
+
+    let audio = match AudioEngineHandle::start(
+        initial_config.clone(),
+        Arc::clone(&telemetry),
+        engine_event_tx,
+    ) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            warn!("audio engine failed to start: {err}");
+            None
+        }
+    };
+
+    let _hotkeys = match HotkeyListener::start(
+        Arc::clone(&shared_shortcuts),
+        Arc::clone(&recording_shortcut),
+        hotkey_tx,
+        recorded_combo_tx,
+    ) {
+        Ok(listener) => Some(listener),
+        Err(err) => {
+            warn!("global hotkey listener failed to start: {err}");
+            None
+        }
+    };
+
+    let tray = match TrayHandle::start(TrayVisualState {
+        engine_power: initial_config.engine_power,
+        muted: false,
+        noise_reduction_enabled: initial_config.noise_reduction_enabled,
+        denoiser_engine: initial_config.denoiser_engine,
+    }) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            warn!("system tray failed to start: {err}");
+            None
+        }
+    };
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Voise")
+            .with_inner_size([1060.0, 640.0])
+            .with_min_inner_size([860.0, 560.0])
+            .with_icon(icons::window_icon_data())
+            .with_visible(!start_hidden),
+        centered: true,
+        persist_window: false,
+        ..Default::default()
+    };
+
+    let coordinator_handle_slot: Arc<std::sync::Mutex<Option<thread::JoinHandle<()>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let coord_slot_for_cb = Arc::clone(&coordinator_handle_slot);
+
+    let run_result = eframe::run_native(
+        "Voise",
+        native_options,
+        Box::new(move |cc| {
+            let coord = spawn_coordinator(CoordinatorArgs {
+                config: initial_config.clone(),
+                config_path,
+                window_visible: !start_hidden,
+                telemetry: Arc::clone(&telemetry),
+                shared_shortcuts: Arc::clone(&shared_shortcuts),
+                recording_shortcut: Arc::clone(&recording_shortcut),
+                audio,
+                tray,
+                egui_ctx: cc.egui_ctx.clone(),
+                outbound_rx,
+                hotkey_rx,
+                host_sync_tx,
+                shutdown_rx,
+            });
+            if let Ok(mut guard) = coord_slot_for_cb.lock() {
+                *guard = Some(coord);
+            }
+
+            Ok(Box::new(
+                VoiseUiApp::new(
+                    cc,
+                    initial_config,
+                    telemetry,
+                    outbound_tx,
+                    engine_event_rx,
+                    recorded_combo_rx,
+                    Some(BUNDLED_FONTS),
+                )
+                .with_host_sync(host_sync_rx),
+            ))
+        }),
+    );
+
+    let _ = shutdown_tx.try_send(());
+    if let Ok(mut guard) = coordinator_handle_slot.lock()
+        && let Some(handle) = guard.take()
+    {
+        let _ = handle.join();
+    }
+
+    run_result
+}
