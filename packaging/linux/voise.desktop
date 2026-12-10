@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Voise
+GenericName=Microphone Noise Suppression
+Comment=Voice Without Noise: real-time noise suppression with a virtual microphone
+Exec=voise
+Icon=voise
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=microphone;noise;rnnoise;deepfilternet;pipewire;voicemod;
+StartupWMClass=voise

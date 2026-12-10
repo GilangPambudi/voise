@@ -1,4 +1,4 @@
-name: Voise Windows CI & Release Build
+name: Voise CI & Release Build
 
 on:
   push:
@@ -72,5 +72,46 @@ jobs:
         with:
           name: voise-windows-x64-${{ github.sha }}
           path: target/release/voise.exe
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git clang pkgconf pipewire rustup
+          rustup default stable
+          rustup component add clippy rustfmt
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build release binary (Linux)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: cargo build --release --bin voise
+
+      - name: Upload Linux artifact
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voise-linux-x86_64-${{ github.sha }}
+          path: |
+            target/release/voise
+            packaging/linux/voise.desktop
+            docs/mockups/voise-logo.svg
           if-no-files-found: warn
           retention-days: 14

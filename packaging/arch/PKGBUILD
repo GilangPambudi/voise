@@ -1,0 +1,46 @@
+pkgname=voise-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Voice Without Noise: native real-time microphone noise suppression with a PipeWire virtual mic"
+arch=('x86_64')
+url="https://github.com/GilangPambudi/voise"
+license=('MIT')
+depends=('pipewire' 'wireplumber' 'gcc-libs' 'glibc' 'libxkbcommon' 'mesa' 'dbus')
+makedepends=('git' 'cargo' 'clang' 'pkgconf')
+optdepends=('gnome-shell-extension-appindicator: tray icon on GNOME')
+provides=('voise')
+conflicts=('voise')
+source=("voise::git+https://github.com/GilangPambudi/voise.git")
+sha256sums=('SKIP')
+options=('!lto')
+
+pkgver() {
+  cd voise
+  printf "0.1.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd voise
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')" || cargo fetch
+}
+
+build() {
+  cd voise
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --bin voise
+}
+
+check() {
+  cd voise
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --workspace --release
+}
+
+package() {
+  cd voise
+  install -Dm755 target/release/voise "$pkgdir/usr/bin/voise"
+  install -Dm644 packaging/linux/voise.desktop "$pkgdir/usr/share/applications/voise.desktop"
+  install -Dm644 docs/mockups/voise-logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/voise.svg"
+}

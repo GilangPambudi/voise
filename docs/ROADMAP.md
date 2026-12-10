@@ -89,5 +89,7 @@
 2. **Phase 6 — Voice Lab & Custom Presets:**
    - User-defined preset creation/saving/deleting.
    - Additional `DspNode` processors: Compressor, De-Esser, High-Pass Filter, Pitch/Formant Shifter, Reverb.
-3. **Phase 7 — Optional Linux Backend:**
-   - Implement PipeWire / `cpal` backend inside `voise-audio/src/linux/` for Master's CachyOS office laptop.
+3. **Phase 7 — Linux Backend (branch `feat/linux-support`, 2026-12-10):**
+   - Native PipeWire backend in `voise-audio/src/linux/` (pipewire-rs 0.10, not `cpal`): capture, built-in `Voise Microphone` source, Hear Myself, hotplug and consumer app watchers.
+   - App: evdev global shortcuts/PTT, ksni tray, XDG autostart, single instance, `packaging/arch/PKGBUILD`, CI job in `archlinux:latest`.
+   - Remaining: hardware test on the CachyOS laptop (GNOME Wayland, KiiP M9, Discord, Sober).
