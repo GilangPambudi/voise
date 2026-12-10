@@ -19,7 +19,11 @@ fn warning_banner(ui: &mut Ui, state: &UiState) {
         )),
         RouteStatus::LoopbackBlocked => Some((
             "Loopback blocked",
-            "CABLE Output cannot be used as your microphone input because it would create a feedback loop.".to_owned(),
+            if cfg!(target_os = "linux") {
+                "Voise Microphone cannot be used as your microphone input because it would create a feedback loop.".to_owned()
+            } else {
+                "CABLE Output cannot be used as your microphone input because it would create a feedback loop.".to_owned()
+            },
             true,
         )),
         RouteStatus::DeviceError(err) => Some(("Audio device error", err.clone(), true)),
@@ -453,29 +457,33 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     }
                 });
 
-                flex_control_row(
-                    ui,
-                    38.0,
-                    22.0,
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new("Bypass Windows audio effects")
-                                    .font(font_regular(13.0))
-                                    .color(tokens.muted),
-                            )
-                            .truncate(),
-                        );
-                    },
-                    |ui| {
-                        if pill_switch(ui, &tokens, &mut state.config.bypass_windows_fx).changed() {
-                            state.send_engine(EngineCommand::SetBypassWindowsFx(
-                                state.config.bypass_windows_fx,
-                            ));
-                            state.mark_config_dirty();
-                        }
-                    },
-                );
+                if cfg!(target_os = "windows") {
+                    flex_control_row(
+                        ui,
+                        38.0,
+                        22.0,
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new("Bypass Windows audio effects")
+                                        .font(font_regular(13.0))
+                                        .color(tokens.muted),
+                                )
+                                .truncate(),
+                            );
+                        },
+                        |ui| {
+                            if pill_switch(ui, &tokens, &mut state.config.bypass_windows_fx)
+                                .changed()
+                            {
+                                state.send_engine(EngineCommand::SetBypassWindowsFx(
+                                    state.config.bypass_windows_fx,
+                                ));
+                                state.mark_config_dirty();
+                            }
+                        },
+                    );
+                }
             });
         },
     );

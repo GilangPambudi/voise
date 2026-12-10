@@ -31,3 +31,8 @@ ico.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
 windows.workspace = true
 windows-core.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { workspace = true, features = ["ksni"] }
+eframe = { workspace = true, features = ["wayland", "x11"] }
+evdev = "0.13.2"

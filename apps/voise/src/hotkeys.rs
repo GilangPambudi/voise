@@ -10,8 +10,11 @@ pub enum HotkeyEvent {
     PttChanged(bool),
 }
 
+#[cfg(any(target_os = "windows", test))]
 const RI_KEY_BREAK_FLAG: u16 = 0x0001;
+#[cfg(any(target_os = "windows", test))]
 const RI_KEY_E0_FLAG: u16 = 0x0002;
+#[cfg(any(target_os = "windows", test))]
 const RI_KEY_E1_FLAG: u16 = 0x0004;
 
 struct KeyboardStateMachine {
@@ -29,6 +32,7 @@ impl KeyboardStateMachine {
         }
     }
 
+    #[cfg(any(target_os = "windows", test))]
     fn handle_raw_key(
         &mut self,
         vkey: u16,
@@ -57,6 +61,16 @@ impl KeyboardStateMachine {
             return (None, None);
         };
 
+        self.handle_key(key, is_down, recording, shortcuts)
+    }
+
+    fn handle_key(
+        &mut self,
+        key: KeyCode,
+        is_down: bool,
+        recording: bool,
+        shortcuts: &ShortcutMap,
+    ) -> (Option<HotkeyEvent>, Option<KeyCombo>) {
         if recording {
             if is_down {
                 let is_new_press = self.pressed_keys.insert(key);
@@ -120,6 +134,7 @@ impl KeyboardStateMachine {
         None
     }
 
+    #[cfg(any(target_os = "windows", test))]
     fn poll_ptt_release(
         &mut self,
         shortcuts: &ShortcutMap,
@@ -139,6 +154,7 @@ impl KeyboardStateMachine {
         Some(HotkeyEvent::PttChanged(false))
     }
 
+    #[cfg(any(target_os = "windows", test))]
     fn update_modifier(&mut self, vkey: u16, make_code: u16, is_e0: bool, is_down: bool) -> bool {
         match vkey {
             0x10 => {
@@ -194,10 +210,12 @@ impl KeyboardStateMachine {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn vk_for_keycode(key: KeyCode) -> Option<u16> {
     (0x01u16..=0xFE).find(|&vkey| map_vk_to_keycode(vkey, false) == Some(key))
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn map_vk_to_keycode(vkey: u16, is_e0: bool) -> Option<KeyCode> {
     let _ = is_e0;
     match vkey {
@@ -625,7 +643,274 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+impl KeyboardStateMachine {
+    fn handle_evdev_key(
+        &mut self,
+        code: u16,
+        value: i32,
+        recording: bool,
+        shortcuts: &ShortcutMap,
+    ) -> (Option<HotkeyEvent>, Option<KeyCombo>) {
+        use evdev::KeyCode as Ev;
+
+        let is_down = value != 0;
+        let key = Ev(code);
+        let modifier = match key {
+            Ev::KEY_LEFTCTRL => Some(&mut self.modifiers.l_ctrl),
+            Ev::KEY_RIGHTCTRL => Some(&mut self.modifiers.r_ctrl),
+            Ev::KEY_LEFTALT => Some(&mut self.modifiers.l_alt),
+            Ev::KEY_RIGHTALT => Some(&mut self.modifiers.r_alt),
+            Ev::KEY_LEFTSHIFT => Some(&mut self.modifiers.l_shift),
+            Ev::KEY_RIGHTSHIFT => Some(&mut self.modifiers.r_shift),
+            _ => None,
+        };
+        if let Some(slot) = modifier {
+            *slot = is_down;
+            return (None, None);
+        }
+        if key == Ev::KEY_ESC {
+            return (None, None);
+        }
+        let Some(mapped) = map_evdev_to_keycode(code) else {
+            return (None, None);
+        };
+        self.handle_key(mapped, is_down, recording, shortcuts)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn map_evdev_to_keycode(code: u16) -> Option<KeyCode> {
+    use evdev::KeyCode as Ev;
+
+    let table: &[(Ev, KeyCode)] = &[
+        (Ev::KEY_A, KeyCode::A),
+        (Ev::KEY_B, KeyCode::B),
+        (Ev::KEY_C, KeyCode::C),
+        (Ev::KEY_D, KeyCode::D),
+        (Ev::KEY_E, KeyCode::E),
+        (Ev::KEY_F, KeyCode::F),
+        (Ev::KEY_G, KeyCode::G),
+        (Ev::KEY_H, KeyCode::H),
+        (Ev::KEY_I, KeyCode::I),
+        (Ev::KEY_J, KeyCode::J),
+        (Ev::KEY_K, KeyCode::K),
+        (Ev::KEY_L, KeyCode::L),
+        (Ev::KEY_M, KeyCode::M),
+        (Ev::KEY_N, KeyCode::N),
+        (Ev::KEY_O, KeyCode::O),
+        (Ev::KEY_P, KeyCode::P),
+        (Ev::KEY_Q, KeyCode::Q),
+        (Ev::KEY_R, KeyCode::R),
+        (Ev::KEY_S, KeyCode::S),
+        (Ev::KEY_T, KeyCode::T),
+        (Ev::KEY_U, KeyCode::U),
+        (Ev::KEY_V, KeyCode::V),
+        (Ev::KEY_W, KeyCode::W),
+        (Ev::KEY_X, KeyCode::X),
+        (Ev::KEY_Y, KeyCode::Y),
+        (Ev::KEY_Z, KeyCode::Z),
+        (Ev::KEY_0, KeyCode::Digit0),
+        (Ev::KEY_1, KeyCode::Digit1),
+        (Ev::KEY_2, KeyCode::Digit2),
+        (Ev::KEY_3, KeyCode::Digit3),
+        (Ev::KEY_4, KeyCode::Digit4),
+        (Ev::KEY_5, KeyCode::Digit5),
+        (Ev::KEY_6, KeyCode::Digit6),
+        (Ev::KEY_7, KeyCode::Digit7),
+        (Ev::KEY_8, KeyCode::Digit8),
+        (Ev::KEY_9, KeyCode::Digit9),
+        (Ev::KEY_F1, KeyCode::F1),
+        (Ev::KEY_F2, KeyCode::F2),
+        (Ev::KEY_F3, KeyCode::F3),
+        (Ev::KEY_F4, KeyCode::F4),
+        (Ev::KEY_F5, KeyCode::F5),
+        (Ev::KEY_F6, KeyCode::F6),
+        (Ev::KEY_F7, KeyCode::F7),
+        (Ev::KEY_F8, KeyCode::F8),
+        (Ev::KEY_F9, KeyCode::F9),
+        (Ev::KEY_F10, KeyCode::F10),
+        (Ev::KEY_F11, KeyCode::F11),
+        (Ev::KEY_F12, KeyCode::F12),
+        (Ev::KEY_SPACE, KeyCode::Space),
+        (Ev::KEY_ENTER, KeyCode::Enter),
+        (Ev::KEY_KPENTER, KeyCode::Enter),
+        (Ev::KEY_TAB, KeyCode::Tab),
+        (Ev::KEY_BACKSPACE, KeyCode::Backspace),
+        (Ev::KEY_INSERT, KeyCode::Insert),
+        (Ev::KEY_DELETE, KeyCode::Delete),
+        (Ev::KEY_HOME, KeyCode::Home),
+        (Ev::KEY_END, KeyCode::End),
+        (Ev::KEY_PAGEUP, KeyCode::PageUp),
+        (Ev::KEY_PAGEDOWN, KeyCode::PageDown),
+        (Ev::KEY_UP, KeyCode::Up),
+        (Ev::KEY_DOWN, KeyCode::Down),
+        (Ev::KEY_LEFT, KeyCode::Left),
+        (Ev::KEY_RIGHT, KeyCode::Right),
+        (Ev::KEY_GRAVE, KeyCode::Backquote),
+        (Ev::KEY_MINUS, KeyCode::Minus),
+        (Ev::KEY_EQUAL, KeyCode::Equal),
+        (Ev::KEY_LEFTBRACE, KeyCode::BracketLeft),
+        (Ev::KEY_RIGHTBRACE, KeyCode::BracketRight),
+        (Ev::KEY_BACKSLASH, KeyCode::Backslash),
+        (Ev::KEY_SEMICOLON, KeyCode::Semicolon),
+        (Ev::KEY_APOSTROPHE, KeyCode::Quote),
+        (Ev::KEY_COMMA, KeyCode::Comma),
+        (Ev::KEY_DOT, KeyCode::Period),
+        (Ev::KEY_SLASH, KeyCode::Slash),
+        (Ev::KEY_KP0, KeyCode::Numpad0),
+        (Ev::KEY_KP1, KeyCode::Numpad1),
+        (Ev::KEY_KP2, KeyCode::Numpad2),
+        (Ev::KEY_KP3, KeyCode::Numpad3),
+        (Ev::KEY_KP4, KeyCode::Numpad4),
+        (Ev::KEY_KP5, KeyCode::Numpad5),
+        (Ev::KEY_KP6, KeyCode::Numpad6),
+        (Ev::KEY_KP7, KeyCode::Numpad7),
+        (Ev::KEY_KP8, KeyCode::Numpad8),
+        (Ev::KEY_KP9, KeyCode::Numpad9),
+        (Ev::KEY_CAPSLOCK, KeyCode::CapsLock),
+        (Ev::KEY_PAUSE, KeyCode::Pause),
+        (Ev::KEY_SCROLLLOCK, KeyCode::ScrollLock),
+    ];
+    table
+        .iter()
+        .find(|(ev, _)| ev.code() == code)
+        .map(|(_, key)| *key)
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::*;
+    use std::path::PathBuf;
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    const POLL_INTERVAL: Duration = Duration::from_millis(8);
+    const RESCAN_INTERVAL: Duration = Duration::from_secs(2);
+
+    pub struct HotkeyListener {
+        stop: Arc<AtomicBool>,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    fn is_keyboard(device: &evdev::Device) -> bool {
+        device.supported_keys().is_some_and(|keys| {
+            keys.contains(evdev::KeyCode::KEY_A)
+                && keys.contains(evdev::KeyCode::KEY_Q)
+                && keys.contains(evdev::KeyCode::KEY_SPACE)
+        })
+    }
+
+    fn scan(known: &mut Vec<(PathBuf, evdev::Device)>) {
+        for (path, device) in evdev::enumerate() {
+            if known.iter().any(|(p, _)| *p == path) || !is_keyboard(&device) {
+                continue;
+            }
+            if device.set_nonblocking(true).is_ok() {
+                log::info!(
+                    "hotkeys: listening on {} ({})",
+                    path.display(),
+                    device.name().unwrap_or("keyboard")
+                );
+                known.push((path, device));
+            }
+        }
+    }
+
+    fn input_access_error() -> String {
+        let has_event_nodes = std::fs::read_dir("/dev/input").is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("event"))
+        });
+        if has_event_nodes {
+            "no readable keyboard in /dev/input: add your user to the 'input' group (sudo usermod -aG input $USER) and log in again".to_owned()
+        } else {
+            "no keyboard devices found in /dev/input".to_owned()
+        }
+    }
+
+    impl HotkeyListener {
+        pub fn start(
+            shortcuts: Arc<RwLock<ShortcutMap>>,
+            recording: Arc<AtomicBool>,
+            event_tx: Sender<HotkeyEvent>,
+            recorded_tx: Sender<KeyCombo>,
+        ) -> Result<Self, String> {
+            let mut devices: Vec<(PathBuf, evdev::Device)> = Vec::new();
+            scan(&mut devices);
+            if devices.is_empty() {
+                return Err(input_access_error());
+            }
+
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_flag = Arc::clone(&stop);
+            let handle = thread::Builder::new()
+                .name("voise-hotkeys".to_owned())
+                .spawn(move || {
+                    let mut machine = KeyboardStateMachine::new();
+                    let mut last_scan = Instant::now();
+                    while !stop_flag.load(Ordering::Acquire) {
+                        if last_scan.elapsed() >= RESCAN_INTERVAL {
+                            scan(&mut devices);
+                            last_scan = Instant::now();
+                        }
+                        let map = shortcuts.read().map(|g| g.clone()).unwrap_or_default();
+                        let rec = recording.load(Ordering::Acquire);
+                        let mut lost = Vec::new();
+                        for (idx, (_, device)) in devices.iter_mut().enumerate() {
+                            match device.fetch_events() {
+                                Ok(events) => {
+                                    for ev in events {
+                                        if ev.event_type() != evdev::EventType::KEY {
+                                            continue;
+                                        }
+                                        let (event, combo) =
+                                            machine.handle_evdev_key(ev.code(), ev.value(), rec, &map);
+                                        if let Some(event) = event {
+                                            let _ = event_tx.try_send(event);
+                                        }
+                                        if let Some(combo) = combo {
+                                            let _ = recorded_tx.try_send(combo);
+                                        }
+                                    }
+                                }
+                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                                Err(_) => lost.push(idx),
+                            }
+                        }
+                        if !lost.is_empty() {
+                            for idx in lost.into_iter().rev() {
+                                let (path, _) = devices.remove(idx);
+                                log::info!("hotkeys: keyboard {} removed", path.display());
+                            }
+                            if let Some(event) = machine.reset() {
+                                let _ = event_tx.try_send(event);
+                            }
+                        }
+                        thread::sleep(POLL_INTERVAL);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+
+            Ok(Self {
+                stop,
+                handle: Some(handle),
+            })
+        }
+    }
+
+    impl Drop for HotkeyListener {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 mod imp {
     use super::*;
 
@@ -638,7 +923,7 @@ mod imp {
             _event_tx: Sender<HotkeyEvent>,
             _recorded_tx: Sender<KeyCombo>,
         ) -> Result<Self, String> {
-            Ok(Self)
+            Err("global shortcuts are not available on this platform yet".to_owned())
         }
     }
 }
@@ -850,5 +1135,81 @@ mod tests {
         assert_eq!(combo.key, KeyCode::Q);
         assert!(combo.modifiers.l_alt);
         assert!(!combo.modifiers.r_alt);
+    }
+
+    #[cfg(target_os = "linux")]
+    mod evdev_keys {
+        use super::*;
+        use evdev::KeyCode as Ev;
+
+        fn key(sm: &mut KeyboardStateMachine, code: Ev, value: i32, map: &ShortcutMap) -> Option<HotkeyEvent> {
+            sm.handle_evdev_key(code.code(), value, false, map).0
+        }
+
+        #[test]
+        fn ptt_q_press_repeat_and_release() {
+            let map = mute_and_ptt_map();
+            let mut sm = KeyboardStateMachine::new();
+            assert_eq!(key(&mut sm, Ev::KEY_Q, 1, &map), Some(HotkeyEvent::PttChanged(true)));
+            assert_eq!(key(&mut sm, Ev::KEY_Q, 2, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_Q, 2, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_Q, 0, &map), Some(HotkeyEvent::PttChanged(false)));
+        }
+
+        #[test]
+        fn alt_q_mutes_instead_of_ptt() {
+            let map = mute_and_ptt_map();
+            let mut sm = KeyboardStateMachine::new();
+            assert_eq!(key(&mut sm, Ev::KEY_RIGHTALT, 1, &map), None);
+            assert_eq!(
+                key(&mut sm, Ev::KEY_Q, 1, &map),
+                Some(HotkeyEvent::Action(ShortcutAction::MuteToggle))
+            );
+            assert_eq!(key(&mut sm, Ev::KEY_Q, 0, &map), None);
+        }
+
+        #[test]
+        fn left_alt_f_does_not_fire_on_right_alt() {
+            let mut map = ShortcutMap::default();
+            map.set_binding(
+                ShortcutAction::SwapPreset,
+                KeyCombo {
+                    modifiers: ModifierMask {
+                        l_alt: true,
+                        ..ModifierMask::NONE
+                    },
+                    key: KeyCode::F,
+                },
+            );
+            let mut sm = KeyboardStateMachine::new();
+            assert_eq!(key(&mut sm, Ev::KEY_RIGHTALT, 1, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_F, 1, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_F, 0, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_RIGHTALT, 0, &map), None);
+            assert_eq!(key(&mut sm, Ev::KEY_LEFTALT, 1, &map), None);
+            assert_eq!(
+                key(&mut sm, Ev::KEY_F, 1, &map),
+                Some(HotkeyEvent::Action(ShortcutAction::SwapPreset))
+            );
+        }
+
+        #[test]
+        fn recording_captures_left_ctrl_combo_and_ignores_escape() {
+            let map = ShortcutMap::default();
+            let mut sm = KeyboardStateMachine::new();
+            assert_eq!(sm.handle_evdev_key(Ev::KEY_ESC.code(), 1, true, &map), (None, None));
+            let _ = sm.handle_evdev_key(Ev::KEY_LEFTCTRL.code(), 1, true, &map);
+            let (_, combo) = sm.handle_evdev_key(Ev::KEY_F9.code(), 1, true, &map);
+            let combo = combo.expect("captured combo");
+            assert_eq!(combo.key, KeyCode::F9);
+            assert!(combo.modifiers.l_ctrl);
+        }
+
+        #[test]
+        fn every_voise_key_has_an_evdev_code() {
+            let mapped: std::collections::HashSet<KeyCode> =
+                (0u16..256).filter_map(map_evdev_to_keycode).collect();
+            assert_eq!(mapped.len(), 86);
+        }
     }
 }

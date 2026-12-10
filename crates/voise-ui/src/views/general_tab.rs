@@ -191,8 +191,16 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 if toggle_row(
                     ui,
                     &tokens,
-                    "Launch at Windows startup",
-                    "Voise starts when you sign in to Windows.",
+                    if cfg!(target_os = "windows") {
+                        "Launch at Windows startup"
+                    } else {
+                        "Launch at login"
+                    },
+                    if cfg!(target_os = "windows") {
+                        "Voise starts when you sign in to Windows."
+                    } else {
+                        "Voise starts when you log in to your desktop."
+                    },
                     &mut state.config.launch_at_startup,
                 ) {
                     state.send_action(UiOutboundAction::SetLaunchAtStartup(
@@ -298,9 +306,11 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 }
 
                 ui.label(
-                    egui::RichText::new(
-                        "Voise picks CABLE Input automatically. Change it if you renamed VB-Cable or use another virtual cable. CABLE Output can't be used as your microphone, because that loops your voice back into itself.",
-                    )
+                    egui::RichText::new(if cfg!(target_os = "linux") {
+                        "Voise creates its own PipeWire source called Voise Microphone. Pick it as the input device in Discord, OBS or your browser. It can't be used as Voise's own microphone, because that loops your voice back into itself."
+                    } else {
+                        "Voise picks CABLE Input automatically. Change it if you renamed VB-Cable or use another virtual cable. CABLE Output can't be used as your microphone, because that loops your voice back into itself."
+                    })
                     .font(font_regular(13.0))
                     .color(tokens.muted),
                 );

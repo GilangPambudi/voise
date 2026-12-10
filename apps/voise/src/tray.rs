@@ -227,7 +227,61 @@ impl TrayHandle {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    pub fn start(initial: TrayVisualState) -> Result<Self, String> {
+        let (sync_tx, sync_rx): (Sender<TrayVisualState>, Receiver<TrayVisualState>) =
+            crossbeam_channel::bounded(16);
+        let (init_tx, init_rx) = crossbeam_channel::bounded::<Result<(), String>>(1);
+        let running = Arc::new(AtomicU32::new(1));
+        let running_ref = Arc::clone(&running);
+
+        let handle = thread::Builder::new()
+            .name("voise-tray".to_owned())
+            .spawn(move || {
+                let mut controller = match TrayController::create(initial) {
+                    Ok(c) => {
+                        let _ = init_tx.send(Ok(()));
+                        c
+                    }
+                    Err(err) => {
+                        let _ = init_tx.send(Err(err));
+                        return;
+                    }
+                };
+                while running_ref.load(Ordering::Acquire) != 0 {
+                    match sync_rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                        Ok(state) => {
+                            let mut latest = state;
+                            while let Ok(next) = sync_rx.try_recv() {
+                                latest = next;
+                            }
+                            controller.sync(latest);
+                        }
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                sync_tx,
+                thread_id: running,
+                handle: Some(handle),
+            }),
+            Ok(Err(err)) => {
+                let _ = handle.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = handle.join();
+                Err("tray thread exited unexpectedly".to_owned())
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     pub fn start(_initial: TrayVisualState) -> Result<Self, String> {
         let (sync_tx, _sync_rx) = crossbeam_channel::bounded(16);
         Ok(Self {
@@ -264,6 +318,8 @@ impl Drop for TrayHandle {
                 let _ = unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) };
             }
         }
+        #[cfg(target_os = "linux")]
+        self.thread_id.store(0, Ordering::Release);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }

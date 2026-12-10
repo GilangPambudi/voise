@@ -107,10 +107,47 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+struct SingleInstanceGuard {
+    path: PathBuf,
+    _listener: std::os::unix::net::UnixListener,
+}
+
+#[cfg(target_os = "linux")]
+impl SingleInstanceGuard {
+    fn acquire() -> Option<Self> {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join("voise.instance.sock");
+        let listener = match UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(_) if UnixStream::connect(&path).is_ok() => return None,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                UnixListener::bind(&path).ok()?
+            }
+        };
+        Some(Self {
+            path,
+            _listener: listener,
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 struct SingleInstanceGuard;
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 impl SingleInstanceGuard {
     fn acquire() -> Option<Self> {
         Some(Self)
@@ -272,6 +309,19 @@ fn install_panic_hook() {
     }));
 }
 
+fn guard_ptt_mode(cmd: EngineCommand, hotkeys_available: bool) -> EngineCommand {
+    match cmd {
+        EngineCommand::SetPushToTalkMode {
+            enabled: true,
+            release_delay_ms,
+        } if !hotkeys_available => EngineCommand::SetPushToTalkMode {
+            enabled: false,
+            release_delay_ms,
+        },
+        other => other,
+    }
+}
+
 struct CoordinatorArgs {
     config: VoiseConfig,
     config_path: Option<PathBuf>,
@@ -280,6 +330,7 @@ struct CoordinatorArgs {
     telemetry: Arc<AtomicTelemetry>,
     shared_shortcuts: Arc<RwLock<voise_core::ShortcutMap>>,
     recording_shortcut: Arc<AtomicBool>,
+    hotkeys_available: bool,
     audio: Option<AudioEngineHandle>,
     tray: Option<TrayHandle>,
     egui_ctx: egui::Context,
@@ -415,6 +466,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                         };
                         match action {
                             UiOutboundAction::Engine(cmd) => {
+                                let cmd = guard_ptt_mode(cmd, args.hotkeys_available);
                                 match &cmd {
                                     EngineCommand::SetEnginePower(p) => {
                                         config.engine_power = *p;
@@ -451,7 +503,8 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 config = next_cfg;
                                 if ptt_changed {
                                     send_audio(EngineCommand::SetPushToTalkMode {
-                                        enabled: config.shortcuts.ptt_combo().is_some(),
+                                        enabled: args.hotkeys_available
+                                            && config.shortcuts.ptt_combo().is_some(),
                                         release_delay_ms: config.shortcuts.ptt_release_delay_ms,
                                     });
                                 }
@@ -791,13 +844,7 @@ fn main() -> eframe::Result {
         Arc::clone(&telemetry),
         engine_event_tx,
     ) {
-        Ok(handle) => {
-            handle.send(EngineCommand::SetPushToTalkMode {
-                enabled: initial_config.shortcuts.ptt_combo().is_some(),
-                release_delay_ms: initial_config.shortcuts.ptt_release_delay_ms,
-            });
-            Some(handle)
-        }
+        Ok(handle) => Some(handle),
         Err(err) => {
             warn!("audio engine failed to start: {err}");
             None
@@ -818,6 +865,17 @@ fn main() -> eframe::Result {
             None
         }
     };
+    let hotkeys_available = _hotkeys.is_some();
+
+    if let Some(handle) = audio.as_ref() {
+        handle.send(guard_ptt_mode(
+            EngineCommand::SetPushToTalkMode {
+                enabled: initial_config.shortcuts.ptt_combo().is_some(),
+                release_delay_ms: initial_config.shortcuts.ptt_release_delay_ms,
+            },
+            hotkeys_available,
+        ));
+    }
 
     let tray = match TrayHandle::start(TrayVisualState {
         engine_power: initial_config.engine_power,
@@ -835,6 +893,7 @@ fn main() -> eframe::Result {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Voise")
+            .with_app_id("voise")
             .with_inner_size([1060.0, 640.0])
             .with_min_inner_size([900.0, 600.0])
             .with_icon(icons::window_icon_data())
@@ -860,6 +919,7 @@ fn main() -> eframe::Result {
                 telemetry: Arc::clone(&telemetry),
                 shared_shortcuts: Arc::clone(&shared_shortcuts),
                 recording_shortcut: Arc::clone(&recording_shortcut),
+                hotkeys_available,
                 audio,
                 tray,
                 egui_ctx: cc.egui_ctx.clone(),
