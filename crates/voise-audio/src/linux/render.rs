@@ -125,8 +125,8 @@ impl RenderState {
             let fade_count = missing_frames.min(FADE_FRAMES);
             for f in 0..fade_count {
                 let gain = 1.0 - ((f + 1) as f32 / fade_count as f32);
-                for c in 0..ch {
-                    Self::write_sample(out, read_samples + f * ch + c, self.last_frame[c] * gain);
+                for (c, last) in self.last_frame.iter().take(ch).enumerate() {
+                    Self::write_sample(out, read_samples + f * ch + c, last * gain);
                 }
             }
             let silence_start = (read_samples + fade_count * ch) * 4;
@@ -244,10 +244,8 @@ mod tests {
     use super::*;
 
     fn read_f32(bytes: &[u8]) -> Vec<f32> {
-        bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect()
+        let (frames, _) = bytes.as_chunks::<4>();
+        frames.iter().map(|b| f32::from_le_bytes(*b)).collect()
     }
 
     fn push(prod: &mut rtrb::Producer<f32>, n: usize, value: f32) {

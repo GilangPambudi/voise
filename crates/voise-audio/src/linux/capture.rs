@@ -37,11 +37,10 @@ pub fn copy_le_f32(bytes: &[u8], producer: &mut rtrb::Producer<f32>) -> usize {
         return 0;
     }
     match producer.write_chunk_uninit(writable) {
-        Ok(chunk) => chunk.fill_from_iter(
-            bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
-        ),
+        Ok(chunk) => {
+            let (frames, _) = bytes.as_chunks::<4>();
+            chunk.fill_from_iter(frames.iter().map(|b| f32::from_le_bytes(*b)))
+        }
         Err(_) => 0,
     }
 }
