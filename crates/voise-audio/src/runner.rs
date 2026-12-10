@@ -146,30 +146,30 @@ impl PanicGuard {
 pub struct AudioEngineHandle {
     cmd_tx: Sender<EngineCommand>,
     worker: Option<JoinHandle<()>>,
-    #[cfg(target_os = "windows")]
-    hotplug: Option<crate::windows::hotplug::HotplugWatcher>,
-    #[cfg(target_os = "windows")]
-    sessions: Option<crate::windows::sessions::SessionWatcher>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    hotplug: Option<crate::platform::hotplug::HotplugWatcher>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    sessions: Option<crate::platform::sessions::SessionWatcher>,
 }
 
 impl AudioEngineHandle {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn start(
         initial_config: VoiseConfig,
         telemetry: Arc<AtomicTelemetry>,
         event_tx: Sender<EngineEvent>,
     ) -> Result<Self, AudioError> {
-        windows_runner::start_engine(initial_config, telemetry, event_tx)
+        platform_runner::start_engine(initial_config, telemetry, event_tx)
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     pub fn start(
         _initial_config: VoiseConfig,
         _telemetry: Arc<AtomicTelemetry>,
         _event_tx: Sender<EngineEvent>,
     ) -> Result<Self, AudioError> {
         Err(AudioError::StreamInit(
-            "WASAPI audio engine is only supported on Windows".to_string(),
+            "Voise audio engine supports Windows and Linux only".to_string(),
         ))
     }
 
@@ -186,11 +186,11 @@ impl AudioEngineHandle {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         if let Some(hotplug) = self.hotplug.take() {
             hotplug.stop();
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         if let Some(sessions) = self.sessions.take() {
             sessions.stop();
         }
@@ -203,15 +203,15 @@ impl Drop for AudioEngineHandle {
     }
 }
 
-#[cfg(target_os = "windows")]
-mod windows_runner {
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod platform_runner {
     use super::*;
     use crate::diagnostic::{DiagnosticSession, StreamInfo};
-    use crate::windows::capture::{CaptureStream, start_capture, start_capture_with};
-    use crate::windows::hotplug::HotplugWatcher;
-    use crate::windows::render::{RenderStream, start_render};
-    use crate::windows::sessions::SessionWatcher;
-    use crate::windows::{ComGuard, MmcssGuard, StreamKind, enumerate_devices};
+    use crate::platform::capture::{CaptureStream, start_capture, start_capture_with};
+    use crate::platform::hotplug::HotplugWatcher;
+    use crate::platform::render::{RenderStream, start_render};
+    use crate::platform::sessions::SessionWatcher;
+    use crate::platform::{ComGuard, MmcssGuard, StreamKind, enumerate_devices};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Mutex;
     use std::thread;

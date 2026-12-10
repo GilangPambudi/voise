@@ -5,7 +5,16 @@ pub mod runner;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "windows")]
+pub(crate) use self::windows as platform;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+
+#[cfg(target_os = "linux")]
+pub(crate) use self::linux as platform;
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub mod stub {}
 
 pub use error::AudioError;

@@ -31,6 +31,7 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 deep-filter-rt = "0.2"
 ndarray = "0.17"
 wasapi = "0.28"
+pipewire = { version = "0.10.1", features = ["v0_3_49"] }
 mimalloc = { version = "0.1", default-features = false }
 libmimalloc-sys = { version = "0.1", features = ["extended"] }
 tray-icon = { version = "0.28", default-features = false }

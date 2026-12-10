@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 pub const VOISE_MICROPHONE_NAME: &str = "Voise Microphone";
 const VOISE_MICROPHONE_NAME_LOWER: &str = "voise microphone";
+pub const VOISE_VIRTUAL_OUTPUT_ID: &str = "voise.virtual-microphone";
+pub const VOISE_VIRTUAL_OUTPUT_NAME: &str = "Voise Microphone (built-in virtual mic)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,7 +79,9 @@ impl DeviceInventory {
 
     pub fn is_virtual_cable_render_name(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
-        lower.contains("cable input") || lower.contains("vb-audio virtual cable")
+        lower.contains("cable input")
+            || lower.contains("vb-audio virtual cable")
+            || lower.contains("built-in virtual mic")
     }
 
     pub fn is_virtual_loopback_capture_name(name: &str) -> bool {

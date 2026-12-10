@@ -12,6 +12,9 @@ rtrb.workspace = true
 log.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi.workspace = true
 windows.workspace = true
