@@ -64,13 +64,15 @@ jobs:
 
       - name: Build release binary (voise.exe)
         if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: cargo build --release --bin voise
+        run: cargo build --release --bin voise --bin voise-bench
 
       - name: Upload voise.exe artifact
         if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
           name: voise-windows-x64-${{ github.sha }}
-          path: target/release/voise.exe
+          path: |
+            target/release/voise.exe
+            target/release/voise-bench.exe
           if-no-files-found: warn
           retention-days: 14

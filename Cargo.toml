@@ -6,6 +6,7 @@ members = [
     "crates/voise-audio",
     "crates/voise-ui",
     "apps/voise",
+    "tools/voise-bench",
 ]
 
 [workspace.package]

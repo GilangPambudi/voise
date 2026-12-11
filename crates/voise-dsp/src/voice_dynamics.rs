@@ -57,6 +57,106 @@ fn valid_probability(p: Option<f32>) -> Option<f32> {
     p.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DynamicsTuning {
+    pub level_target_db: f32,
+    pub max_gain_db: f32,
+    pub speech_threshold_db: f32,
+    pub gain_attack_ms: f32,
+    pub gain_rise_ms: f32,
+    pub pause_decay_ms: f32,
+    pub vad_decay_ms: f32,
+    pub gain_rise_prob: f32,
+    pub comp_threshold_db: f32,
+    pub comp_ratio: f32,
+    pub comp_attack_ms: f32,
+    pub comp_release_ms: f32,
+    pub expander_floor_db: f32,
+    pub expander_start_prob: f32,
+    pub expander_open_prob: f32,
+    pub expander_attack_ms: f32,
+    pub expander_hold_ms: f32,
+    pub expander_release_ms: f32,
+    pub air_gain_db: f32,
+    pub air_freq_hz: f32,
+}
+
+impl Default for DynamicsTuning {
+    fn default() -> Self {
+        Self {
+            level_target_db: TARGET_RMS_DB,
+            max_gain_db: MAX_GAIN_DB,
+            speech_threshold_db: SPEECH_THRESHOLD_DB,
+            gain_attack_ms: GAIN_ATTACK_MS,
+            gain_rise_ms: GAIN_RISE_MS,
+            pause_decay_ms: PAUSE_DECAY_MS,
+            vad_decay_ms: VAD_DECAY_MS,
+            gain_rise_prob: SPEECH_PROB_THRESHOLD,
+            comp_threshold_db: COMP_THRESHOLD_DB,
+            comp_ratio: COMP_RATIO,
+            comp_attack_ms: COMP_ATTACK_MS,
+            comp_release_ms: COMP_RELEASE_MS,
+            expander_floor_db: EXPANDER_FLOOR_DB,
+            expander_start_prob: EXPANDER_START_PROB,
+            expander_open_prob: EXPANDER_OPEN_PROB,
+            expander_attack_ms: EXPANDER_ATTACK_MS,
+            expander_hold_ms: EXPANDER_HOLD_MS,
+            expander_release_ms: EXPANDER_RELEASE_MS,
+            air_gain_db: AIR_SHELF_GAIN_DB,
+            air_freq_hz: AIR_SHELF_HZ,
+        }
+    }
+}
+
+fn finite_or(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+impl DynamicsTuning {
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let start_prob = finite_or(self.expander_start_prob, 0.0, 0.95, d.expander_start_prob);
+        let open_prob = finite_or(self.expander_open_prob, 0.0, 1.0, d.expander_open_prob)
+            .clamp(start_prob + 0.01, 1.0);
+        Self {
+            level_target_db: finite_or(self.level_target_db, -40.0, 0.0, d.level_target_db),
+            max_gain_db: finite_or(self.max_gain_db, 0.0, 36.0, d.max_gain_db),
+            speech_threshold_db: finite_or(
+                self.speech_threshold_db,
+                -80.0,
+                -10.0,
+                d.speech_threshold_db,
+            ),
+            gain_attack_ms: finite_or(self.gain_attack_ms, 0.5, 5000.0, d.gain_attack_ms),
+            gain_rise_ms: finite_or(self.gain_rise_ms, 0.5, 5000.0, d.gain_rise_ms),
+            pause_decay_ms: finite_or(self.pause_decay_ms, 0.5, 10_000.0, d.pause_decay_ms),
+            vad_decay_ms: finite_or(self.vad_decay_ms, 0.5, 10_000.0, d.vad_decay_ms),
+            gain_rise_prob: finite_or(self.gain_rise_prob, 0.0, 1.0, d.gain_rise_prob),
+            comp_threshold_db: finite_or(self.comp_threshold_db, -60.0, 0.0, d.comp_threshold_db),
+            comp_ratio: finite_or(self.comp_ratio, 1.0, 20.0, d.comp_ratio),
+            comp_attack_ms: finite_or(self.comp_attack_ms, 0.1, 1000.0, d.comp_attack_ms),
+            comp_release_ms: finite_or(self.comp_release_ms, 0.1, 5000.0, d.comp_release_ms),
+            expander_floor_db: finite_or(self.expander_floor_db, -80.0, 0.0, d.expander_floor_db),
+            expander_start_prob: start_prob,
+            expander_open_prob: open_prob,
+            expander_attack_ms: finite_or(self.expander_attack_ms, 0.1, 1000.0, d.expander_attack_ms),
+            expander_hold_ms: finite_or(self.expander_hold_ms, 0.0, 2000.0, d.expander_hold_ms),
+            expander_release_ms: finite_or(
+                self.expander_release_ms,
+                0.1,
+                5000.0,
+                d.expander_release_ms,
+            ),
+            air_gain_db: finite_or(self.air_gain_db, -12.0, 12.0, d.air_gain_db),
+            air_freq_hz: finite_or(self.air_freq_hz, 1000.0, 20_000.0, d.air_freq_hz),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct DownwardExpander {
     gain: f32,
@@ -66,24 +166,32 @@ pub struct DownwardExpander {
     hold_total: u32,
     attack_coeff: f32,
     release_coeff: f32,
+    open_prob: f32,
+    start_prob: f32,
 }
 
 impl Default for DownwardExpander {
     fn default() -> Self {
-        let floor = db_to_linear(EXPANDER_FLOOR_DB);
+        Self::with_tuning(&DynamicsTuning::default())
+    }
+}
+
+impl DownwardExpander {
+    pub fn with_tuning(tuning: &DynamicsTuning) -> Self {
+        let floor = db_to_linear(tuning.expander_floor_db);
         Self {
             gain: floor,
             floor,
             target: 1.0,
             hold_remaining: 0,
-            hold_total: ms_to_samples(EXPANDER_HOLD_MS),
-            attack_coeff: time_coeff(EXPANDER_ATTACK_MS),
-            release_coeff: time_coeff(EXPANDER_RELEASE_MS),
+            hold_total: ms_to_samples(tuning.expander_hold_ms),
+            attack_coeff: time_coeff(tuning.expander_attack_ms),
+            release_coeff: time_coeff(tuning.expander_release_ms),
+            open_prob: tuning.expander_open_prob,
+            start_prob: tuning.expander_start_prob,
         }
     }
-}
 
-impl DownwardExpander {
     pub fn reset(&mut self) {
         self.gain = self.floor;
         self.target = 1.0;
@@ -100,7 +208,7 @@ impl DownwardExpander {
             self.hold_remaining = 0;
             return;
         };
-        if p >= EXPANDER_OPEN_PROB {
+        if p >= self.open_prob {
             self.hold_remaining = self.hold_total;
             self.target = 1.0;
         } else if self.hold_remaining > 0 {
@@ -109,8 +217,7 @@ impl DownwardExpander {
                 .saturating_sub(INTERNAL_FRAME_SAMPLES as u32);
             self.target = 1.0;
         } else {
-            let t = ((p - EXPANDER_START_PROB) / (EXPANDER_OPEN_PROB - EXPANDER_START_PROB))
-                .clamp(0.0, 1.0);
+            let t = ((p - self.start_prob) / (self.open_prob - self.start_prob)).clamp(0.0, 1.0);
             let open = t * t * (3.0 - 2.0 * t);
             self.target = self.floor + (1.0 - self.floor) * open;
         }
@@ -221,37 +328,43 @@ pub struct LevelGain {
     fast_release: f32,
     transient_block: u32,
     transient_block_total: u32,
+    rise_prob: f32,
 }
 
 impl Default for LevelGain {
     fn default() -> Self {
-        let target = db_to_linear(TARGET_RMS_DB);
-        let speech = db_to_linear(SPEECH_THRESHOLD_DB);
+        Self::with_tuning(&DynamicsTuning::default())
+    }
+}
+
+impl LevelGain {
+    pub fn with_tuning(tuning: &DynamicsTuning) -> Self {
+        let target = db_to_linear(tuning.level_target_db);
+        let speech = db_to_linear(tuning.speech_threshold_db);
         Self {
             mean_square: 0.0,
             gain: 1.0,
             target_ms: target * target,
             speech_ms: speech * speech,
-            max_gain: db_to_linear(MAX_GAIN_DB),
+            max_gain: db_to_linear(tuning.max_gain_db),
             pause_cap: db_to_linear(PAUSE_GAIN_CAP_DB),
             level_coeff: time_coeff(LEVEL_WINDOW_MS),
-            attack_coeff: time_coeff(GAIN_ATTACK_MS),
-            rise_coeff: time_coeff(GAIN_RISE_MS),
-            pause_coeff: time_coeff(PAUSE_DECAY_MS),
+            attack_coeff: time_coeff(tuning.gain_attack_ms),
+            rise_coeff: time_coeff(tuning.gain_rise_ms),
+            pause_coeff: time_coeff(tuning.pause_decay_ms),
             vad_active: false,
             frame_low: false,
             speech_hold: 0,
             speech_hold_total: ms_to_samples(SPEECH_HOLD_MS),
-            vad_decay_coeff: time_coeff(VAD_DECAY_MS),
+            vad_decay_coeff: time_coeff(tuning.vad_decay_ms),
             fast_env: 0.0,
             fast_release: (-1.0 / (FAST_RELEASE_MS * 0.001 * SAMPLE_RATE)).exp(),
             transient_block: 0,
             transient_block_total: ms_to_samples(TRANSIENT_BLOCK_MS),
+            rise_prob: tuning.gain_rise_prob,
         }
     }
-}
 
-impl LevelGain {
     pub fn reset(&mut self) {
         self.mean_square = 0.0;
         self.gain = 1.0;
@@ -264,8 +377,8 @@ impl LevelGain {
         match valid_probability(probability) {
             Some(p) => {
                 self.vad_active = true;
-                self.frame_low = p <= SPEECH_PROB_THRESHOLD;
-                if p > SPEECH_PROB_THRESHOLD {
+                self.frame_low = p <= self.rise_prob;
+                if p > self.rise_prob {
                     self.speech_hold = self.speech_hold_total;
                 } else {
                     self.speech_hold = self
@@ -355,20 +468,26 @@ pub struct SoftKneeCompressor {
     attack_coeff: f32,
     release_coeff: f32,
     slope: f32,
+    threshold_db: f32,
 }
 
 impl Default for SoftKneeCompressor {
     fn default() -> Self {
-        Self {
-            mean_square: 0.0,
-            attack_coeff: time_coeff(COMP_ATTACK_MS),
-            release_coeff: time_coeff(COMP_RELEASE_MS),
-            slope: 1.0 / COMP_RATIO - 1.0,
-        }
+        Self::with_tuning(&DynamicsTuning::default())
     }
 }
 
 impl SoftKneeCompressor {
+    pub fn with_tuning(tuning: &DynamicsTuning) -> Self {
+        Self {
+            mean_square: 0.0,
+            attack_coeff: time_coeff(tuning.comp_attack_ms),
+            release_coeff: time_coeff(tuning.comp_release_ms),
+            slope: 1.0 / tuning.comp_ratio - 1.0,
+            threshold_db: tuning.comp_threshold_db,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.mean_square = 0.0;
     }
@@ -388,7 +507,7 @@ impl SoftKneeCompressor {
         }
 
         let level_db = 10.0 * self.mean_square.max(COMP_POWER_FLOOR).log10();
-        let over = level_db - COMP_THRESHOLD_DB;
+        let over = level_db - self.threshold_db;
         let reduction_db = if 2.0 * over < -COMP_KNEE_DB {
             0.0
         } else if 2.0 * over.abs() <= COMP_KNEE_DB {
@@ -411,18 +530,27 @@ pub struct VoiceDynamics {
 
 impl Default for VoiceDynamics {
     fn default() -> Self {
-        let mut air = Biquad::default();
-        air.set_high_shelf(AIR_SHELF_HZ, AIR_SHELF_SLOPE, AIR_SHELF_GAIN_DB);
-        Self {
-            air,
-            expander: DownwardExpander::default(),
-            level_gain: LevelGain::default(),
-            compressor: SoftKneeCompressor::default(),
-        }
+        Self::with_tuning(DynamicsTuning::default())
     }
 }
 
 impl VoiceDynamics {
+    pub fn with_tuning(tuning: DynamicsTuning) -> Self {
+        let tuning = tuning.sanitized();
+        let mut air = Biquad::default();
+        air.set_high_shelf(tuning.air_freq_hz, AIR_SHELF_SLOPE, tuning.air_gain_db);
+        Self {
+            air,
+            expander: DownwardExpander::with_tuning(&tuning),
+            level_gain: LevelGain::with_tuning(&tuning),
+            compressor: SoftKneeCompressor::with_tuning(&tuning),
+        }
+    }
+
+    pub fn set_tuning(&mut self, tuning: DynamicsTuning) {
+        *self = Self::with_tuning(tuning);
+    }
+
     pub fn reset(&mut self) {
         self.air.reset();
         self.expander.reset();
@@ -792,6 +920,46 @@ mod tests {
         let mut frame = [0.1_f32; INTERNAL_FRAME_SAMPLES];
         dynamics.process_frame_with_probability(&mut frame, Some(f32::INFINITY));
         assert!(frame.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn default_tuning_equals_the_original_constants() {
+        let t = DynamicsTuning::default();
+        assert_eq!(t.level_target_db, -13.0);
+        assert_eq!(t.max_gain_db, 12.0);
+        assert_eq!(t.speech_threshold_db, -45.0);
+        assert_eq!(t.gain_attack_ms, 10.0);
+        assert_eq!(t.gain_rise_ms, 350.0);
+        assert_eq!(t.pause_decay_ms, 600.0);
+        assert_eq!(t.vad_decay_ms, 400.0);
+        assert_eq!(t.gain_rise_prob, 0.6);
+        assert_eq!(t.comp_threshold_db, -17.0);
+        assert_eq!(t.comp_ratio, 2.5);
+        assert_eq!(t.comp_attack_ms, 5.0);
+        assert_eq!(t.comp_release_ms, 120.0);
+        assert_eq!(t.expander_floor_db, -18.0);
+        assert_eq!(t.expander_start_prob, 0.1);
+        assert_eq!(t.expander_open_prob, 0.4);
+        assert_eq!(t.expander_attack_ms, 2.0);
+        assert_eq!(t.expander_hold_ms, 120.0);
+        assert_eq!(t.expander_release_ms, 150.0);
+        assert_eq!(t.air_gain_db, 3.0);
+        assert_eq!(t.air_freq_hz, 9000.0);
+        assert_eq!(t.sanitized(), t);
+    }
+
+    #[test]
+    fn custom_tuning_changes_max_gain() {
+        let tuning = DynamicsTuning {
+            max_gain_db: 6.0,
+            ..DynamicsTuning::default()
+        };
+        let mut gain = LevelGain::with_tuning(&tuning);
+        for x in sine(-30.0, 300.0, 4 * SECOND) {
+            gain.process_sample(x);
+        }
+        let db = 20.0 * gain.current_gain().log10();
+        assert!((db - 6.0).abs() < 0.5, "gain {db}");
     }
 
     #[test]

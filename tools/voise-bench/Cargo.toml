@@ -1,0 +1,16 @@
+[package]
+name = "voise-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "voise-bench"
+path = "src/main.rs"
+
+[dependencies]
+voise-core.workspace = true
+voise-dsp.workspace = true
+voise-audio.workspace = true
+deep-filter-rt.workspace = true

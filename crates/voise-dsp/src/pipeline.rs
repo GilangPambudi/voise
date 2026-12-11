@@ -3,7 +3,7 @@ use crate::eq::VocalEq;
 use crate::limiter::SoftLimiter;
 use crate::mixer::MixerGraph;
 use crate::noise_gate::NoiseGate;
-use crate::voice_dynamics::{HighPass, VoiceDynamics};
+use crate::voice_dynamics::{DynamicsTuning, HighPass, VoiceDynamics};
 use deep_filter_rt::tract::DfTract;
 use voise_core::{
     AtomicTelemetry, EngineCommand, EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE,
@@ -114,6 +114,14 @@ impl VoicePipeline {
 
     pub fn has_deep_filter(&self) -> bool {
         self.denoiser.has_deep_filter()
+    }
+
+    pub fn set_dynamics_tuning(&mut self, tuning: DynamicsTuning) {
+        self.dynamics.set_tuning(tuning);
+    }
+
+    pub fn algorithmic_delay_samples(&self) -> usize {
+        self.denoiser.algorithmic_delay_samples()
     }
 
     fn current_eq(&self) -> EqParams {

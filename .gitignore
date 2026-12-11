@@ -9,3 +9,4 @@ Thumbs.db
 .vscode/
 .idea/
 config.local.toml
+bench-data/
