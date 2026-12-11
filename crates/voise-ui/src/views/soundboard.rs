@@ -516,7 +516,7 @@ struct TileView<'a> {
 }
 
 fn cover_uv(texture: &TextureHandle, target: Rect) -> Rect {
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     let tex_aspect = size.x / size.y.max(1.0);
     let target_aspect = target.width() / target.height().max(1.0);
     if tex_aspect > target_aspect {
