@@ -2,6 +2,8 @@ pub mod bench_io;
 pub mod capture;
 pub mod endpoint_name;
 pub mod hotplug;
+pub mod output_guard;
+pub mod policy_config;
 pub mod render;
 pub mod sessions;
 

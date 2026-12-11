@@ -9,6 +9,7 @@ pub enum EngineCommand {
     SetEnginePower(bool),
     SetMuted(bool),
     SetMuteSoundCues(bool),
+    SetGuardDefaultOutput(bool),
     SetPushToTalkActive(bool),
     SetPushToTalkMode {
         enabled: bool,

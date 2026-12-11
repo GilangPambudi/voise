@@ -63,7 +63,9 @@ const DEBOUNCE_MAX: Duration = Duration::from_secs(2);
 const RETRY_REGISTER_MS: u64 = 2000;
 const MIN_NOTIFY_GAP_MS: u64 = 1000;
 
-fn try_register(dirty: &Arc<AtomicBool>) -> Option<(IMMDeviceEnumerator, IMMNotificationClient)> {
+pub(super) fn try_register(
+    dirty: &Arc<AtomicBool>,
+) -> Option<(IMMDeviceEnumerator, IMMNotificationClient)> {
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
     let client: IMMNotificationClient = NotificationClient {
@@ -74,7 +76,7 @@ fn try_register(dirty: &Arc<AtomicBool>) -> Option<(IMMDeviceEnumerator, IMMNoti
     Some((enumerator, client))
 }
 
-fn sleep_unless_stopped(stop: &AtomicBool, total_ms: u64) {
+pub(super) fn sleep_unless_stopped(stop: &AtomicBool, total_ms: u64) {
     let mut slept = 0;
     while slept < total_ms && !stop.load(Ordering::Acquire) {
         thread::sleep(Duration::from_millis(100));

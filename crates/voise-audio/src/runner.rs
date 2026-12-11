@@ -150,6 +150,8 @@ pub struct AudioEngineHandle {
     hotplug: Option<crate::platform::hotplug::HotplugWatcher>,
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     sessions: Option<crate::platform::sessions::SessionWatcher>,
+    #[cfg(target_os = "windows")]
+    output_guard: Option<crate::platform::output_guard::OutputGuard>,
 }
 
 impl AudioEngineHandle {
@@ -193,6 +195,10 @@ impl AudioEngineHandle {
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         if let Some(sessions) = self.sessions.take() {
             sessions.stop();
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(output_guard) = self.output_guard.take() {
+            output_guard.stop();
         }
     }
 }
@@ -575,6 +581,15 @@ mod platform_runner {
         let sessions = SessionWatcher::start(event_tx.clone())?;
         let session_id_handle = sessions.id_handle();
 
+        #[cfg(target_os = "windows")]
+        let output_guard = crate::platform::output_guard::OutputGuard::start(
+            config.guard_default_output,
+            config.monitor_device_id.clone(),
+            config.virtual_device_id.clone(),
+        );
+        #[cfg(target_os = "windows")]
+        let guard_shared = output_guard.shared();
+
         let (df_tx, df_rx) = crossbeam_channel::bounded(1);
         let (drop_tx, drop_rx) = crossbeam_channel::unbounded();
 
@@ -699,6 +714,8 @@ mod platform_runner {
                                         flap = 0;
                                     }
                                     EngineCommand::SetMonitorOutputDevice(id) => {
+                                        #[cfg(target_os = "windows")]
+                                        guard_shared.set_preferred_output(id.clone());
                                         persist.config.monitor_device_id = id;
                                         monitor_render = None;
                                         needs_rebuild = true;
@@ -782,6 +799,11 @@ mod platform_runner {
                                     }
                                     EngineCommand::SetMuteSoundCues(enabled) => {
                                         persist.config.mute_sound_cues = enabled;
+                                    }
+                                    EngineCommand::SetGuardDefaultOutput(enabled) => {
+                                        persist.config.guard_default_output = enabled;
+                                        #[cfg(target_os = "windows")]
+                                        guard_shared.set_enabled(enabled);
                                     }
                                     EngineCommand::SetMixerGains(gains) => {
                                         persist.config.mixer = gains.clamped();
@@ -944,6 +966,8 @@ mod platform_runner {
                                         persist.config.virtual_sink_explicit,
                                     )
                                     .map(|d| d.id.clone());
+                                #[cfg(target_os = "windows")]
+                                guard_shared.set_voise_sink(resolved_virt.clone());
 
                                 let resolved_mon = inventory
                                     .resolve_monitor(persist.config.monitor_device_id.as_deref())
@@ -1219,6 +1243,8 @@ mod platform_runner {
             worker: Some(worker),
             hotplug: Some(hotplug),
             sessions: Some(sessions),
+            #[cfg(target_os = "windows")]
+            output_guard: Some(output_guard),
         })
     }
 

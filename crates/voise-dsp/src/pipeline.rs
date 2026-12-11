@@ -222,6 +222,7 @@ impl VoicePipeline {
             | EngineCommand::SetMonitorOutputDevice(_)
             | EngineCommand::SetBypassWindowsFx(_)
             | EngineCommand::SetMuteSoundCues(_)
+            | EngineCommand::SetGuardDefaultOutput(_)
             | EngineCommand::RefreshDevices
             | EngineCommand::StartDiagnosticCapture { .. }
             | EngineCommand::Shutdown => {}

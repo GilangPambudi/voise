@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod devices;
 pub mod dsp_params;
+pub mod output_guard;
 pub mod shortcuts;
 pub mod telemetry;
 

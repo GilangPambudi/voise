@@ -247,6 +247,23 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     ));
                     state.mark_config_dirty();
                 }
+
+                if cfg!(target_os = "windows") {
+                    subtle_divider(ui, &tokens, inner_w);
+
+                    if toggle_row(
+                        ui,
+                        &tokens,
+                        "Keep real speakers as default output",
+                        "Stops Windows from switching your sound to VB-Cable when a device is unplugged.",
+                        &mut state.config.guard_default_output,
+                    ) {
+                        state.send_engine(EngineCommand::SetGuardDefaultOutput(
+                            state.config.guard_default_output,
+                        ));
+                        state.mark_config_dirty();
+                    }
+                }
             });
         },
         |ui, state, col_w| {
