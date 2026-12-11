@@ -1,33 +1,136 @@
-# Voise — Voice Without Noise
+<p align="center">
+  <img src="docs/mockups/voise-logo.svg" width="96" alt="Voise logo">
+</p>
 
-Lightweight, native Rust real-time microphone noise suppression and audio routing app for Windows. Built as a fast, low-RAM (<100 MB) replacement for Voicemod's daily microphone workflow, with a modular audio engine designed to grow into Soundboard, Voice FX, and Shortcuts.
+<h1 align="center">Voise</h1>
 
-## Core Highlights
+<p align="center">
+  <b>Voice without noise.</b> A native Rust microphone cleaner and virtual-mic router for Windows.
+</p>
 
-1. **100% Native Rust**: Native GPU-accelerated UI (`eframe`/`egui`) with no Chromium, Electron, or WebView overhead. Target RAM usage: 18–45 MB (hard ceiling <100 MB).
-2. **Dual Real-Time Denoiser**: Switch live between **RNNoise** (`nnnoiseless`, ultra-light) and **DeepFilterNet3** (`deep_filter_rt`, cleaner speech enhancement) on a unified 48 kHz / 10 ms frame pipeline.
-3. **Daily Mic Processing**: Clean Mic 3-band vocal EQ (Bass, Mid, Treble), Noise Gate with dB threshold, WASAPI Raw Mode (Bypass Windows Audio FX), and soft limiter.
-4. **System-Wide Virtual Mic Routing**: Routes cleaned audio into VB-Cable (`CABLE Input` -> `CABLE Output`) so Discord, RustCord, Roblox, Zoom, OBS, and browsers all receive clean audio.
-5. **Voicemod-Inspired Shell (Dark + Light Mode)**: Clean zinc + blue (`#5B8CFF` / `#2F5FE0`) design system (Figtree + JetBrains Mono, Pixel V logo), Basic Mode, 2-bus Mixer Mode, Global Shortcuts & Push-to-Talk, Hear Myself, Mute, and System Tray support.
-6. **GitHub Actions CI Builds**: Checks, clippy, unit tests, and release `voise.exe` builds run on `windows-latest` via `.github/workflows/ci.yml` (no local Rust/MSVC installation needed).
+<p align="center">
+  <a href="https://github.com/GilangPambudi/voise/actions/workflows/ci.yml"><img src="https://github.com/GilangPambudi/voise/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Rust-2024_edition-orange" alt="Rust 2024">
+  <img src="https://img.shields.io/badge/platform-Windows-blue" alt="Windows">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+</p>
 
-## Documentation Index
+Voise sits between your microphone and every app that listens to it. It removes fan hum, room noise, keyboard and mouse clicks, shapes your voice with a vocal chain, and sends the result to a virtual cable, so Discord, Zoom, OBS, games and browsers all hear the cleaned voice.
 
-| Document | Purpose |
+It started as a personal replacement for Voicemod's daily "Clean Mic" workflow, built to be lighter, faster and fully understandable. The processing was then tuned against Voicemod with a measurement tool that feeds both apps the exact same input (see [Measured against Voicemod](#measured-against-voicemod)).
+
+## Highlights
+
+1. **Native and fast.** Pure Rust with an `egui` UI. No Electron, no WebView, no Chromium.
+2. **Two real-time denoisers.** Switch live between [RNNoise](https://github.com/xiph/rnnoise) (through `nnnoiseless`, very light) and [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) (through `deep_filter_rt`, cleaner on hard noise).
+3. **Low latency.** About 30 ms from mic to virtual cable, against 83 to 121 ms measured for Voicemod on the same machine.
+4. **Clean Mic vocal chain.** High-pass, 3-band EQ, "air" shelf, speech-aware downward expander, level gain, compressor and soft limiter. The expander and gain follow the denoiser's own speech probability, so clicks between words are pushed down instead of being amplified.
+5. **System-wide virtual mic.** Routes to VB-Cable (`CABLE Input` to `CABLE Output`), so any app can use Voise as its microphone.
+6. **Daily-driver features.** Basic and Mixer modes, global shortcuts with push-to-talk, Hear Myself, mute, noise gate, Windows audio effects bypass (WASAPI raw mode), device hot-plug recovery, system tray, dark and light themes, and a built-in 10 second diagnostic recorder.
+7. **Built to stay real-time safe.** No allocation, locks, logging or I/O on the audio path; lock-free ring buffers between threads; MMCSS scheduling; watchdogs and back-off against device flapping.
+
+## Measured against Voicemod
+
+Comparisons by ear or by speaking twice into a mic are unreliable, so Voise ships with `voise-bench`, a tool that:
+
+1. generates a deterministic test signal (real speech at five levels, speech over fan noise at 20, 10 and 0 dB SNR, real mouse and keyboard clicks alone and between words, gate bursts, sync markers),
+2. plays it into `CABLE Input` while recording Voicemod's virtual mic,
+3. runs the same file through the real Voise pipeline offline,
+4. aligns both outputs and reports the difference section by section,
+5. searches the Voise tuning that minimises that difference.
+
+Result for the shipped Clean Mic defaults (RNNoise, Voicemod Clean Mic with matching sliders, identical input):
+
+| Measure | Voise | Voicemod | Gap |
+| --- | --- | --- | --- |
+| Speech level | -20.5 dBFS | -20.5 dBFS | 0.1 dB |
+| Speech tone, octave bands 63 Hz to 24 kHz | | | within 1.6 dB |
+| Loudness curve, speech at -45 to -15 dBFS | | | within 1 dB |
+| Gate opening on speech onset | 17 ms | 14 ms | 3 ms |
+| Gate chatter during speech | 1.7 /s | 1.7 /s | none |
+| Clicks in silence, change vs input | -20.9 dB | -29.3 dB | 8.4 dB |
+| Clicks between words, change vs input | -6.7 dB | -15.7 dB | 9.0 dB |
+| Very quiet speech (-55 dBFS) | not lifted | +4.5 dB | 5 dB |
+| Latency, mic to virtual cable | ~30 ms | 83 to 121 ms | Voise faster |
+
+Tone, level and gate behaviour now match. Click suppression and very quiet speech are the open gaps, and they need new processing rather than different settings. Voicemod's internal settings are encrypted, so this is black-box matching by measurement, not a copy.
+
+## How it works
+
+```
+Microphone (WASAPI capture, shared or raw)
+  -> 48 kHz mono, 10 ms frames (480 samples)
+  -> high-pass 100 Hz
+  -> denoiser: RNNoise or DeepFilterNet3 (also yields a per-frame speech probability)
+  -> noise gate (optional)
+  -> Clean Mic EQ: bass / mid / treble + air shelf
+  -> downward expander, level gain, compressor (driven by the speech probability)
+  -> voice volume, mixer, soft limiter
+  -> VB-Cable "CABLE Input" (WASAPI render)  ->  apps read "CABLE Output"
+```
+
+The audio runs on dedicated threads (capture, DSP, render) connected by lock-free ring buffers. The UI only exchanges parameters and meters with the engine through channels and atomics.
+
+## Workspace
+
+| Crate | Role |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | Standing rules, technical invariants, and anti-hallucination protocol for AI agents and orchestrators |
-| [CHECKPOINT.md](CHECKPOINT.md) | Live session state, locked decisions, verified facts, and exact resume instructions |
-| [docs/PRD.md](docs/PRD.md) | Product Requirements Document (vision, scope, Voicemod parity map, phases) |
-| [docs/SRS.md](docs/SRS.md) | Software Requirements Specification (FR/NFR IDs, performance budgets, acceptance criteria) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Workspace crate layout, real-time threading model, lock-free buffers, config persistence |
-| [docs/AUDIO_ENGINE_SPEC.md](docs/AUDIO_ENGINE_SPEC.md) | DSP math, WASAPI capture/render, dual denoiser contract, drift compensation, hot-plug recovery |
-| [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | Visual tokens (Dark + Light), typography, layout specs, `egui` styling rules |
-| [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) | Multi-agent / orchestrator workstreams, file ownership, interface freezes, verification gates |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phased build plan from Phase 0 (Windows setup) to Phase 5+ (Soundboard & FX) |
-| [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md) | Windows setup (VB-Cable 48 kHz + downloading `voise.exe` from GitHub Actions) |
-| [docs/mockups/voise-ui-mockup-v6.html](docs/mockups/voise-ui-mockup-v6.html) | Interactive HTML reference mockup (Dark/Light, Audio, General, Shortcuts) |
-| [.github/workflows/ci.yml](.github/workflows/ci.yml) | GitHub Actions `windows-latest` check, clippy, test, and `voise.exe` build pipeline |
+| `crates/voise-core` | Config, device model, DSP parameters, shared types |
+| `crates/voise-dsp` | Denoisers, EQ, gate, voice dynamics, limiter, pipeline |
+| `crates/voise-audio` | WASAPI capture/render, engine runner, hot-plug, diagnostics |
+| `crates/voise-ui` | `egui` interface, design tokens, widgets, views |
+| `apps/voise` | The desktop app: window, tray, global hotkeys |
+| `tools/voise-bench` | Identical-input comparison and auto-tuning tool |
 
-## Status
+An experimental Linux backend (PipeWire) lives on the `feat/linux-support` branch.
 
-Currently in **Phase 0 (Architecture & Specification Complete)**. Ready for environment setup (`docs/SETUP_WINDOWS.md`) and Phase 1 implementation. See [CHECKPOINT.md](CHECKPOINT.md) for current progress.
+## Getting started
+
+1. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) and set `CABLE Input` and `CABLE Output` to 48 kHz in the Windows sound settings.
+2. Download `voise.exe` from the latest successful [CI run](https://github.com/GilangPambudi/voise/actions/workflows/ci.yml) on `main` (artifact `voise-windows-x64-<commit>`).
+3. Start Voise, pick your microphone, and keep the Clean mic preset.
+4. In Discord, Zoom, OBS or a game, choose `CABLE Output (VB-Audio Virtual Cable)` as the input device and turn off that app's own noise suppression.
+
+More detail: [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md).
+
+## Building
+
+Builds, clippy (`-D warnings`) and tests run on GitHub Actions (`windows-latest`). To build locally you need Rust stable with the MSVC toolchain:
+
+```
+cargo build --release --bin voise
+cargo test --workspace
+```
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crate layout, threading model, lock-free buffers, config persistence |
+| [docs/AUDIO_ENGINE_SPEC.md](docs/AUDIO_ENGINE_SPEC.md) | DSP math, WASAPI capture and render, denoiser contract, drift and hot-plug handling |
+| [docs/research/VOICEMOD_PIPELINE.md](docs/research/VOICEMOD_PIPELINE.md) | End-to-end inspection of how Voicemod processes a microphone |
+| [docs/research/VOISE_PIPELINE.md](docs/research/VOISE_PIPELINE.md) | The same inspection for Voise |
+| [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | Visual tokens, typography and layout rules |
+| [docs/PRD.md](docs/PRD.md), [docs/SRS.md](docs/SRS.md) | Product requirements and software requirements |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phased plan, including soundboard and voice effects |
+
+## Roadmap
+
+1. Close the remaining click gap with a dedicated transient suppressor.
+2. Lift very quiet speech like Voicemod does.
+3. Signed releases instead of CI artifacts.
+4. Soundboard and voice effects.
+5. Linux (PipeWire) support from the `feat/linux-support` branch.
+
+## Credits
+
+1. [RNNoise](https://github.com/xiph/rnnoise) by Jean-Marc Valin, through the Rust port [nnnoiseless](https://github.com/jneem/nnnoiseless).
+2. [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) by Hendrik Schröter et al.
+3. [egui / eframe](https://github.com/emilk/egui), [wasapi-rs](https://github.com/HEnquist/wasapi-rs), [windows-rs](https://github.com/microsoft/windows-rs).
+4. [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) for the virtual microphone.
+
+Voise is an independent project and is not affiliated with or endorsed by Voicemod. Voicemod is a trademark of its owner and is named here only to describe the comparison.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
