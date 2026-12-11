@@ -52,6 +52,12 @@ pub enum AudioMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Audio,
+    General,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutsSubTab {
     System,
     MyShortcuts,
@@ -67,6 +73,7 @@ pub struct UiState {
     pub recorded_combo_rx: Receiver<KeyCombo>,
     pub active_tab: AppTab,
     pub audio_mode: AudioMode,
+    pub settings_tab: SettingsTab,
     pub shortcuts_sub_tab: ShortcutsSubTab,
     pub inventory: DeviceInventory,
     pub route_status: RouteStatus,
@@ -109,6 +116,7 @@ impl UiState {
             recorded_combo_rx,
             active_tab: AppTab::Audio,
             audio_mode: AudioMode::Basic,
+            settings_tab: SettingsTab::Audio,
             shortcuts_sub_tab: ShortcutsSubTab::System,
             inventory: DeviceInventory::default(),
             route_status: RouteStatus::Reconnecting,

@@ -11,8 +11,8 @@ pub mod widgets;
 pub use state::{HostUiSync, UiOutboundAction};
 pub use theme::BundledFonts;
 
-use crate::state::{AppTab, AudioMode, UiState};
-use crate::theme::{apply_theme, configure_fonts, font_semibold};
+use crate::state::{AppTab, AudioMode, SettingsTab, UiState};
+use crate::theme::{ThemeTokens, apply_theme, configure_fonts, font_semibold};
 use crate::widgets::cards::{ghost_button, segmented_control};
 use crossbeam_channel::{Receiver, Sender};
 use egui::{
@@ -23,6 +23,74 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use voise_core::{AtomicTelemetry, EngineCommand, EngineEvent, KeyCombo, VoiseConfig};
+
+fn draw_tab_strip<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    tokens: &ThemeTokens,
+    bar_rect: Rect,
+    tabs: &[(T, &str)],
+    active_tab: T,
+    salt: &'static str,
+) -> Option<T> {
+    let mut clicked = None;
+    let mut cursor_x = bar_rect.left() + 20.0;
+    let mut active_rel_x = 20.0_f32;
+    let mut active_w = 60.0_f32;
+
+    for &(tab, label) in tabs {
+        let active = active_tab == tab;
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), font_semibold(14.0), tokens.fg);
+        let tab_w = galley.size().x + 24.0;
+        let tab_rect = Rect::from_min_max(
+            pos2(cursor_x, bar_rect.top() + 4.0),
+            pos2(cursor_x + tab_w, bar_rect.bottom()),
+        );
+        let resp = ui.interact(
+            tab_rect,
+            ui.scope_id().with(salt).with(label),
+            Sense::click(),
+        );
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            clicked = Some(tab);
+        }
+        if active {
+            active_rel_x = tab_rect.left() - bar_rect.left();
+            active_w = tab_rect.width();
+        }
+        if ui.is_rect_visible(tab_rect) {
+            let text_color = if active || resp.hovered() {
+                tokens.fg
+            } else {
+                tokens.muted
+            };
+            ui.painter().text(
+                tab_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font_semibold(14.0),
+                text_color,
+            );
+        }
+        cursor_x += tab_w + 4.0;
+    }
+
+    let anim_id = ui.scope_id().with(salt).with("underline");
+    let anim_x = anim::eased_value(ui.ctx(), anim_id.with("x"), active_rel_x, anim::SLIDE_SECS);
+    let anim_w = anim::eased_value(ui.ctx(), anim_id.with("w"), active_w, anim::SLIDE_SECS);
+    let underline = Rect::from_min_max(
+        pos2(bar_rect.left() + anim_x, bar_rect.bottom() - 2.5),
+        pos2(bar_rect.left() + anim_x + anim_w, bar_rect.bottom()),
+    );
+    ui.painter()
+        .rect_filled(underline, CornerRadius::same(2), tokens.accent);
+
+    clicked
+}
 
 pub struct VoiseUiApp {
     state: UiState,
@@ -82,9 +150,8 @@ impl VoiseUiApp {
         );
 
         let static_title = match self.state.active_tab {
-            AppTab::General => Some("Settings"),
             AppTab::Soundboard => Some("Soundboard"),
-            AppTab::Audio | AppTab::Shortcuts => None,
+            AppTab::Audio | AppTab::General | AppTab::Shortcuts => None,
         };
         if let Some(title) = static_title {
             let galley = ui
@@ -135,59 +202,37 @@ impl VoiseUiApp {
             return;
         }
 
-        let tabs =[(AppTab::Audio, "Audio"), (AppTab::Shortcuts, "Shortcuts")];
-
-        let mut cursor_x = bar_rect.left() + 20.0;
-        let mut active_rel_x = 20.0_f32;
-        let mut active_w = 60.0_f32;
-
-        for (tab, label) in tabs {
-            let active = self.state.active_tab == tab;
-            let galley = ui
-                .painter()
-                .layout_no_wrap(label.to_owned(), font_semibold(14.0), tokens.fg);
-            let tab_w = galley.size().x + 24.0;
-            let tab_rect = Rect::from_min_max(
-                pos2(cursor_x, bar_rect.top() + 4.0),
-                pos2(cursor_x + tab_w, bar_rect.bottom()),
-            );
-            let resp = ui.interact(tab_rect, ui.scope_id().with("top_tab").with(label), Sense::click());
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        if self.state.active_tab == AppTab::General {
+            let tabs = [
+                (SettingsTab::Audio, "Audio"),
+                (SettingsTab::General, "General"),
+            ];
+            if let Some(tab) = draw_tab_strip(
+                ui,
+                &tokens,
+                bar_rect,
+                &tabs,
+                self.state.settings_tab,
+                "settings_tab",
+            ) && tab != self.state.settings_tab
+            {
+                self.state.settings_tab = tab;
+                self.state.trigger_content_anim();
             }
-            if resp.clicked() {
-                self.state.switch_tab(tab);
-            }
-            if active {
-                active_rel_x = tab_rect.left() - bar_rect.left();
-                active_w = tab_rect.width();
-            }
-            if ui.is_rect_visible(tab_rect) {
-                let text_color = if active || resp.hovered() {
-                    tokens.fg
-                } else {
-                    tokens.muted
-                };
-                ui.painter().text(
-                    tab_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    font_semibold(14.0),
-                    text_color,
-                );
-            }
-            cursor_x += tab_w + 4.0;
+            return;
         }
 
-        let anim_id = ui.scope_id().with("top_tabs_underline");
-        let anim_x = anim::eased_value(ui.ctx(), anim_id.with("x"), active_rel_x, anim::SLIDE_SECS);
-        let anim_w = anim::eased_value(ui.ctx(), anim_id.with("w"), active_w, anim::SLIDE_SECS);
-        let underline = Rect::from_min_max(
-            pos2(bar_rect.left() + anim_x, bar_rect.bottom() - 2.5),
-            pos2(bar_rect.left() + anim_x + anim_w, bar_rect.bottom()),
-        );
-        ui.painter()
-            .rect_filled(underline, CornerRadius::same(2), tokens.accent);
+        let tabs = [(AppTab::Audio, "Audio"), (AppTab::Shortcuts, "Shortcuts")];
+        if let Some(tab) = draw_tab_strip(
+            ui,
+            &tokens,
+            bar_rect,
+            &tabs,
+            self.state.active_tab,
+            "top_tab",
+        ) {
+            self.state.switch_tab(tab);
+        }
     }
 
     fn draw_audio_mode_bar(&mut self, ui: &mut Ui) {
@@ -339,12 +384,24 @@ impl eframe::App for VoiseUiApp {
                                             }
                                             AppTab::General => {
                                                 ScrollArea::vertical()
+                                                    .id_salt(match self.state.settings_tab {
+                                                        SettingsTab::Audio => "settings_audio",
+                                                        SettingsTab::General => "settings_general",
+                                                    })
                                                     .auto_shrink([false, false])
-                                                    .show(ui, |ui| {
-                                                        views::general_tab::show(
-                                                            ui,
-                                                            &mut self.state,
-                                                        );
+                                                    .show(ui, |ui| match self.state.settings_tab {
+                                                        SettingsTab::Audio => {
+                                                            views::settings_audio::show(
+                                                                ui,
+                                                                &mut self.state,
+                                                            );
+                                                        }
+                                                        SettingsTab::General => {
+                                                            views::general_tab::show(
+                                                                ui,
+                                                                &mut self.state,
+                                                            );
+                                                        }
                                                     });
                                             }
                                             AppTab::Shortcuts => {

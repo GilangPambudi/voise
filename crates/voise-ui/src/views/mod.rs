@@ -1,8 +1,10 @@
 pub mod basic_mode;
 pub mod bottom_dock;
+pub mod device_pickers;
 pub mod general_tab;
 pub mod mixer_mode;
 pub mod right_panel;
+pub mod settings_audio;
 pub mod shortcuts_tab;
 pub mod sidebar;
 pub mod soundboard;

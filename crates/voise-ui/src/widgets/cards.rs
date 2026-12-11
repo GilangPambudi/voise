@@ -1,6 +1,6 @@
 use crate::anim::{SLIDE_SECS, eased_value};
 use crate::icons::draw_keyboard;
-use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_semibold};
+use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_regular, font_semibold};
 use egui::{
     Align, Align2, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Sense, Stroke,
     StrokeKind, Ui, pos2, vec2,
@@ -23,6 +23,25 @@ pub fn shortcut_card_frame(tokens: &ThemeTokens) -> Frame {
         .stroke(Stroke::new(1.0, tokens.border))
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(14, 6))
+}
+
+pub fn subtle_divider(ui: &mut Ui, tokens: &ThemeTokens, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            pos2(rect.left(), rect.center().y),
+            pos2(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.0, tokens.border_subtle),
+    );
+}
+
+pub fn helper_text(ui: &mut Ui, tokens: &ThemeTokens, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .font(font_regular(12.5))
+            .color(tokens.muted),
+    );
 }
 
 pub fn dimmed_group(ui: &mut Ui, enabled: bool, add_contents: impl FnOnce(&mut Ui)) {

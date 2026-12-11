@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voise · Settings tabs mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#EEF0F3;--sidebar:#FFFFFF;--surface:#FFFFFF;--surface-2:#E9ECF1;--hover:#DDE1E8;--border:#CFD5DE;
+  --fg:#0D0F14;--muted:#474E5C;--faint:#7D8494;--accent:#2F5FE0;--accent-fg:#FFFFFF;--accent-soft:rgba(47,95,224,.12);
+  --track:#CDD3DC;--red:#DC2626;--red-soft:rgba(220,38,38,.12);--meter-off:#D6DBE3;--amber:#C2410C;
+}
+.dark{
+  --bg:#09090B;--sidebar:#0F0F12;--surface:#17171C;--surface-2:#22222A;--hover:#2D2D37;--border:#34343F;
+  --fg:#FAFAFA;--muted:#B6B6C2;--faint:#777785;--accent:#5B8CFF;--accent-soft:rgba(91,140,255,.16);
+  --track:#3A3A46;--red:#EF4444;--red-soft:rgba(239,68,68,.18);--meter-off:#2C2C36;--amber:#F59E0B;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.titlebar{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;flex:none}
+.brand{display:flex;align-items:center;gap:12px;font-weight:600;font-size:17px}
+.tile{width:28px;height:28px;border-radius:7px;background:var(--accent)}
+.right{display:flex;gap:10px;align-items:center}
+.metric{font-family:"JetBrains Mono",monospace;font-size:12px;font-weight:500;border:1px solid var(--border);border-radius:10px;padding:8px 12px}
+.iconbtn{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:grid;place-items:center;color:var(--fg);cursor:pointer}
+.main{flex:1;display:flex;min-height:0;padding:0 16px 16px 0}
+.nav{width:72px;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:4px}
+.nav .sp{flex:1}
+.nav button{width:50px;height:50px;border-radius:12px;border:0;background:transparent;color:var(--faint);display:grid;place-items:center}
+.nav button.on{background:var(--accent);color:var(--accent-fg)}
+.content{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:16px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.tabs{display:flex;gap:8px;padding:0 20px;border-bottom:1px solid var(--border);height:46px;align-items:flex-end;flex:none}
+.tabs button{border:0;background:none;font:600 14px Figtree,sans-serif;color:var(--faint);padding:0 12px 13px;border-bottom:2.5px solid transparent;cursor:pointer}
+.tabs button.on{color:var(--fg);border-bottom-color:var(--accent)}
+.view{display:none;padding:20px;overflow:auto;flex:1;padding-bottom:130px}
+.view.on{display:block}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:1240px}
+.full{grid-column:1 / -1}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.kicker{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.kicker svg{color:var(--muted)}
+.help{margin:-6px 0 0;color:var(--muted);font-size:13px}
+.select{height:42px;border-radius:10px;background:var(--surface-2);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:14px}
+.meter{display:flex;gap:3px}
+.meter i{flex:1;height:6px;border-radius:3px;background:var(--meter-off)}
+.meter i.on{background:var(--accent)}
+.row{display:flex;align-items:center;gap:14px}
+.row label{min-width:110px;color:var(--muted);font-size:13px;font-weight:500}
+.slider{flex:1;height:6px;border-radius:3px;background:var(--track);position:relative}
+.slider i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+.slider b{position:absolute;top:50%;width:18px;height:18px;border-radius:50%;background:#fff;border:2px solid var(--accent);transform:translate(-50%,-50%)}
+.val{font-family:"JetBrains Mono",monospace;font-size:12px;background:var(--surface-2);border-radius:8px;padding:6px 10px;min-width:56px;text-align:center}
+.ghost{align-self:flex-start;height:34px;border-radius:10px;border:1px solid var(--border);background:var(--surface);padding:0 14px;font:500 13px Figtree,sans-serif;color:var(--fg)}
+.toggle{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--border)}
+.toggle:first-of-type{border-top:0}
+.toggle b{display:block;font-weight:500;font-size:14px}
+.toggle span{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.sw{flex:none;width:38px;height:22px;border-radius:11px;background:var(--track);position:relative}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff}
+.sw.on{background:var(--accent)}.sw.on::after{left:19px}
+.dock{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);height:58px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:29px;box-shadow:0 6px 18px rgba(13,15,20,.10)}
+.round{width:36px;height:36px;border-radius:50%;border:0;display:grid;place-items:center}
+.power{background:var(--fg);color:var(--bg)}
+.mic{width:44px;height:44px;background:var(--red-soft);color:var(--red);border:2px solid var(--red)}
+.hp{background:var(--surface-2);color:var(--fg)}
+.status{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="brand"><div class="tile"></div>Voise</div>
+  <div class="right">
+    <div class="metric">● ~134 MB · 48 kHz · 25 ms</div>
+    <button class="iconbtn" id="theme" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  </div>
+</div>
+<div class="main">
+  <nav class="nav">
+    <button aria-label="Audio"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button aria-label="Soundboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h1M7 8v8M11 4v16M15 7v10M19 10v4M22 12h-1"/></svg></button>
+    <div class="sp"></div>
+    <button class="on" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+  </nav>
+  <section class="content">
+    <div class="tabs">
+      <button class="on" data-tab="audio">Audio</button>
+      <button data-tab="general">General</button>
+    </div>
+
+    <div class="view on" id="t-audio">
+      <div class="cols">
+        <div class="card">
+          <div class="kicker"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Input</div>
+          <div class="select">Auto (Microphone (Realtek(R) Audio))<span>▾</span></div>
+          <div class="meter" id="meter"></div>
+          <div class="row"><label>Mic input</label><div class="slider"><i style="width:66%"></i><b style="left:66%"></b></div><div class="val">100</div></div>
+        </div>
+        <div class="card">
+          <div class="kicker"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>Output</div>
+          <div class="select">Auto (Speakers (Realtek(R) Audio))<span>▾</span></div>
+          <div class="row"><label>Headphones volume</label><div class="slider"><i style="width:66%"></i><b style="left:66%"></b></div><div class="val">100</div></div>
+        </div>
+        <div class="card">
+          <div class="kicker">Virtual mic</div>
+          <p class="help">Where Voise sends your processed voice. Discord and games pick “Voise Microphone”.</p>
+          <div class="select">CABLE Input · auto<span>▾</span></div>
+          <div class="row"><label>Virtual mic volume</label><div class="slider"><i style="width:66%"></i><b style="left:66%"></b></div><div class="val">100</div></div>
+          <button class="ghost">Rename to Voise Microphone</button>
+        </div>
+        <div class="card">
+          <div class="kicker">Soundboard volume</div>
+          <p class="help">How loud sounds play in your headphones and for the people you talk to.</p>
+          <div class="row"><label>Ears</label><div class="slider"><i style="width:50%"></i><b style="left:50%"></b></div><div class="val">50%</div></div>
+          <div class="row"><label>Mic</label><div class="slider"><i style="width:50%"></i><b style="left:50%"></b></div><div class="val">50%</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="view" id="t-general">
+      <div class="cols">
+        <div class="card">
+          <div class="kicker">App</div>
+          <div class="toggle"><div><b>Launch at Windows startup</b><span>Voise starts when you sign in to Windows.</span></div><div class="sw on"></div></div>
+          <div class="toggle"><div><b>Start minimized to tray</b><span>Opens straight to the tray, with audio already running.</span></div><div class="sw on"></div></div>
+          <div class="toggle"><div><b>Close to tray</b><span>The close button hides the window. Quit from the tray icon.</span></div><div class="sw on"></div></div>
+        </div>
+        <div class="card">
+          <div class="kicker">Devices &amp; cues</div>
+          <div class="toggle"><div><b>Mute sound cues</b><span>Plays “microphone muted” / “activated” in your headphones.</span></div><div class="sw on"></div></div>
+          <div class="toggle"><div><b>Keep real speakers as default output</b><span>Stops Windows from switching your sound to VB-Cable when a device is unplugged.</span></div><div class="sw on"></div></div>
+        </div>
+        <div class="card full">
+          <div class="kicker">Diagnostics</div>
+          <p class="help">Saves raw mic, Voise output and Voicemod output (if running) to the logs folder.</p>
+          <button class="ghost">Record 10 s test</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="dock">
+      <button class="round power" aria-label="Power"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></button>
+      <button class="round mic" aria-label="Mute"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M3 3l18 18"/></svg></button>
+      <button class="round hp" aria-label="Hear myself"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>
+    </div>
+    <div class="status">Muted</div>
+  </section>
+</div>
+<script>
+const m=document.getElementById('meter');for(let i=0;i<28;i++){const s=document.createElement('i');if(i<9)s.className='on';m.appendChild(s);}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='t-'+b.dataset.tab));
+});
+document.getElementById('theme').onclick=()=>document.body.classList.toggle('dark');
+</script>
+</body>
+</html>

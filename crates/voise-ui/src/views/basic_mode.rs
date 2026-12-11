@@ -1,13 +1,13 @@
 use crate::state::UiState;
 use crate::theme::{font_medium, font_regular, font_semibold};
+use crate::views::device_pickers::{headphones_picker, input_meter, microphone_picker};
 use crate::widgets::cards::{
     card_frame, dimmed_group, flex_control_row, segmented_control, two_column_row,
 };
-use crate::widgets::meter::segmented_meter;
 use crate::widgets::slider::styled_slider;
 use crate::widgets::toggle::pill_switch;
-use egui::{Align, ComboBox, CornerRadius, Frame, Layout, Margin, Stroke, Ui, vec2};
-use voise_core::{DenoiserEngine, DeviceInventory, EngineCommand, ModelLoadState, RouteStatus};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke, Ui, vec2};
+use voise_core::{DenoiserEngine, EngineCommand, ModelLoadState, RouteStatus};
 
 fn warning_banner(ui: &mut Ui, state: &UiState) {
     let tokens = state.tokens;
@@ -68,12 +68,6 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     warning_banner(ui, state);
 
     let tokens = state.tokens;
-    let now = std::time::Instant::now();
-    let dt_secs = (now - state.meter_last_frame).as_secs_f32().clamp(0.0, 0.25);
-    state.meter_last_frame = now;
-
-    let snap = state.telemetry.snapshot();
-    let meter_level = snap.input_peak.max(snap.input_rms);
 
     two_column_row(
         ui,
@@ -92,77 +86,8 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         .color(tokens.fg),
                 );
 
-                let selected_mic_label = state
-                    .config
-                    .input_device_id
-                    .as_deref()
-                    .and_then(|id| state.inventory.find_capture(id))
-                    .map(|d| d.name.clone())
-                    .unwrap_or_else(|| {
-                        state
-                            .inventory
-                            .default_physical_capture()
-                            .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (Default mic)".to_owned())
-                    });
-
-                let mut next_input = state.config.input_device_id.clone();
-                let mut input_changed = false;
-
-                ComboBox::from_id_salt("mic_device_combo")
-                    .width(inner_w)
-                    .selected_text(selected_mic_label)
-                    .show_ui(ui, |ui| {
-                        let auto_label = state
-                            .inventory
-                            .default_physical_capture()
-                            .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (Default mic)".to_owned());
-                        if ui
-                            .selectable_value(&mut next_input, None, auto_label)
-                            .clicked()
-                        {
-                            input_changed = true;
-                        }
-                        for dev in state
-                            .inventory
-                            .capture
-                            .iter()
-                            .filter(|d| !DeviceInventory::is_virtual_loopback_capture_name(&d.name))
-                        {
-                            if ui
-                                .selectable_value(
-                                    &mut next_input,
-                                    Some(dev.id.clone()),
-                                    dev.name.as_str(),
-                                )
-                                .clicked()
-                            {
-                                input_changed = true;
-                            }
-                        }
-                    });
-
-                if input_changed && next_input != state.config.input_device_id {
-                    state.config.input_device_id = next_input.clone();
-                    state.send_engine(EngineCommand::SetInputDevice(next_input));
-                    state.mark_config_dirty();
-                }
-
-                ui.allocate_ui_with_layout(
-                    vec2(inner_w, 18.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        segmented_meter(
-                            ui,
-                            &tokens,
-                            meter_level,
-                            &mut state.meter_peak_hold,
-                            dt_secs,
-                            state.muted,
-                        );
-                    },
-                );
+                microphone_picker(ui, state, inner_w);
+                input_meter(ui, state, inner_w);
 
                 let gain_text = format!("{:.0}", state.config.mixer.mic_input);
                 if styled_slider(
@@ -195,62 +120,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         .color(tokens.fg),
                 );
 
-                let selected_hp_label = state
-                    .config
-                    .monitor_device_id
-                    .as_deref()
-                    .and_then(|id| state.inventory.find_render(id))
-                    .map(|d| d.name.clone())
-                    .unwrap_or_else(|| {
-                        state
-                            .inventory
-                            .default_monitor_render()
-                            .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (No output device)".to_owned())
-                    });
-
-                let mut next_monitor = state.config.monitor_device_id.clone();
-                let mut monitor_changed = false;
-
-                ComboBox::from_id_salt("monitor_device_combo")
-                    .width(inner_w)
-                    .selected_text(selected_hp_label)
-                    .show_ui(ui, |ui| {
-                        let auto_label = state
-                            .inventory
-                            .default_monitor_render()
-                            .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (No output device)".to_owned());
-                        if ui
-                            .selectable_value(&mut next_monitor, None, auto_label)
-                            .clicked()
-                        {
-                            monitor_changed = true;
-                        }
-                        for dev in state
-                            .inventory
-                            .render
-                            .iter()
-                            .filter(|d| !DeviceInventory::is_virtual_cable_render_name(&d.name))
-                        {
-                            if ui
-                                .selectable_value(
-                                    &mut next_monitor,
-                                    Some(dev.id.clone()),
-                                    dev.name.as_str(),
-                                )
-                                .clicked()
-                            {
-                                monitor_changed = true;
-                            }
-                        }
-                    });
-
-                if monitor_changed && next_monitor != state.config.monitor_device_id {
-                    state.config.monitor_device_id = next_monitor.clone();
-                    state.send_engine(EngineCommand::SetMonitorOutputDevice(next_monitor));
-                    state.mark_config_dirty();
-                }
+                headphones_picker(ui, state, inner_w);
 
                 let sink_name = state
                     .inventory
