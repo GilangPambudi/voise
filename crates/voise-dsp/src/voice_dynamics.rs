@@ -36,8 +36,11 @@ const EXPANDER_HOLD_MS: f32 = 30.0;
 const EXPANDER_RELEASE_MS: f32 = 40.0;
 const EXPANDER_OPEN_PROB: f32 = 0.6;
 const EXPANDER_START_PROB: f32 = 0.3;
-const EXPANDER_ONSET_RISE_RATIO: f32 = 7.943;
+const ENERGY_ONSET_DB: f32 = 0.0;
+const ENERGY_ONSET_MIN_DB: f32 = 1.0;
 const EXPANDER_ONSET_MAX_CREST: f32 = 8.0;
+const ENERGY_ONSET_MIN_PROB: f32 = 0.3;
+const BOOST_OPEN_SCALE_DB: f32 = -5.0;
 const EXPANDER_NOISE_MIN: f32 = 1e-10;
 const EXPANDER_NOISE_FALL: f32 = 0.5;
 const EXPANDER_NOISE_RISE: f32 = 0.02;
@@ -88,6 +91,12 @@ pub struct DynamicsTuning {
     pub expander_release_ms: f32,
     pub air_gain_db: f32,
     pub air_freq_hz: f32,
+    pub energy_onset_db: f32,
+    pub energy_onset_crest_max: f32,
+    pub energy_onset_min_prob: f32,
+    pub onset_guard_ms: f32,
+    pub rise_cap_db_per_frame: f32,
+    pub boost_open_scale_db: f32,
 }
 
 impl Default for DynamicsTuning {
@@ -114,6 +123,12 @@ impl Default for DynamicsTuning {
             expander_release_ms: EXPANDER_RELEASE_MS,
             air_gain_db: AIR_SHELF_GAIN_DB,
             air_freq_hz: AIR_SHELF_HZ,
+            energy_onset_db: ENERGY_ONSET_DB,
+            energy_onset_crest_max: EXPANDER_ONSET_MAX_CREST,
+            energy_onset_min_prob: ENERGY_ONSET_MIN_PROB,
+            onset_guard_ms: GAIN_ONSET_GUARD_MS,
+            rise_cap_db_per_frame: GAIN_MAX_RISE_DB_PER_FRAME,
+            boost_open_scale_db: BOOST_OPEN_SCALE_DB,
         }
     }
 }
@@ -164,6 +179,32 @@ impl DynamicsTuning {
             ),
             air_gain_db: finite_or(self.air_gain_db, -12.0, 12.0, d.air_gain_db),
             air_freq_hz: finite_or(self.air_freq_hz, 1000.0, 20_000.0, d.air_freq_hz),
+            energy_onset_db: finite_or(self.energy_onset_db, 0.0, 20.0, d.energy_onset_db),
+            energy_onset_crest_max: finite_or(
+                self.energy_onset_crest_max,
+                1.0,
+                100.0,
+                d.energy_onset_crest_max,
+            ),
+            energy_onset_min_prob: finite_or(
+                self.energy_onset_min_prob,
+                0.0,
+                1.0,
+                d.energy_onset_min_prob,
+            ),
+            onset_guard_ms: finite_or(self.onset_guard_ms, 0.0, 1000.0, d.onset_guard_ms),
+            rise_cap_db_per_frame: finite_or(
+                self.rise_cap_db_per_frame,
+                0.05,
+                24.0,
+                d.rise_cap_db_per_frame,
+            ),
+            boost_open_scale_db: finite_or(
+                self.boost_open_scale_db,
+                -40.0,
+                0.0,
+                d.boost_open_scale_db,
+            ),
         }
     }
 }
@@ -180,7 +221,10 @@ pub struct DownwardExpander {
     open_prob: f32,
     start_prob: f32,
     noise_power: f32,
-    inv_span: f32,
+    open_scale_inv: f32,
+    onset_ratio: f32,
+    onset_crest: f32,
+    onset_min_prob: f32,
 }
 
 impl Default for DownwardExpander {
@@ -192,6 +236,17 @@ impl Default for DownwardExpander {
 impl DownwardExpander {
     pub fn with_tuning(tuning: &DynamicsTuning) -> Self {
         let floor = db_to_linear(tuning.expander_floor_db);
+        let full = db_to_linear(tuning.boost_open_scale_db);
+        let open_scale_inv = if tuning.boost_open_scale_db > -0.05 || full <= floor + 1e-4 {
+            0.0
+        } else {
+            1.0 / (full - floor)
+        };
+        let onset_ratio = if tuning.energy_onset_db >= ENERGY_ONSET_MIN_DB {
+            10.0_f32.powf(tuning.energy_onset_db / 10.0)
+        } else {
+            0.0
+        };
         Self {
             gain: floor,
             floor,
@@ -203,7 +258,10 @@ impl DownwardExpander {
             open_prob: tuning.expander_open_prob,
             start_prob: tuning.expander_start_prob,
             noise_power: EXPANDER_NOISE_MIN,
-            inv_span: if floor < 0.999 { 1.0 / (1.0 - floor) } else { 0.0 },
+            open_scale_inv,
+            onset_ratio,
+            onset_crest: tuning.energy_onset_crest_max,
+            onset_min_prob: tuning.energy_onset_min_prob,
         }
     }
 
@@ -219,10 +277,10 @@ impl DownwardExpander {
     }
 
     pub fn level_scale(&self) -> f32 {
-        if self.inv_span == 0.0 {
+        if self.open_scale_inv == 0.0 {
             1.0
         } else {
-            ((self.gain - self.floor) * self.inv_span * 2.0).clamp(0.0, 1.0)
+            ((self.gain - self.floor) * self.open_scale_inv).clamp(0.0, 1.0)
         }
     }
 
@@ -247,10 +305,11 @@ impl DownwardExpander {
         }
         let power = sum / INTERNAL_FRAME_SAMPLES as f32;
         let valid = valid_probability(probability);
-        let confident = matches!(valid, Some(p) if p >= self.start_prob);
-        let onset = confident
-            && peak <= EXPANDER_ONSET_MAX_CREST * power
-            && power > self.noise_power * EXPANDER_ONSET_RISE_RATIO;
+        let confident = matches!(valid, Some(p) if p >= self.onset_min_prob);
+        let onset = self.onset_ratio > 0.0
+            && confident
+            && peak <= self.onset_crest * power
+            && power > self.noise_power * self.onset_ratio;
         self.apply_probability(probability, onset);
         let tracking_noise = !onset
             && self.hold_remaining == 0
@@ -435,8 +494,8 @@ impl LevelGain {
             gain_hold_total: ms_to_samples(tuning.gain_hold_ms),
             idle_samples: 0,
             onset_guard: 0,
-            onset_guard_total: ms_to_samples(GAIN_ONSET_GUARD_MS),
-            rise_step: db_to_linear(GAIN_MAX_RISE_DB_PER_FRAME / INTERNAL_FRAME_SAMPLES as f32)
+            onset_guard_total: ms_to_samples(tuning.onset_guard_ms),
+            rise_step: db_to_linear(tuning.rise_cap_db_per_frame / INTERNAL_FRAME_SAMPLES as f32)
                 - 1.0,
             open_scale: 1.0,
         }
@@ -996,7 +1055,15 @@ mod tests {
     }
 
     fn run_dynamics_by_frame(input: &[f32], probability: impl Fn(usize) -> f32) -> Vec<f32> {
-        let mut dynamics = VoiceDynamics::default();
+        run_tuned_by_frame(input, DynamicsTuning::default(), probability)
+    }
+
+    fn run_tuned_by_frame(
+        input: &[f32],
+        tuning: DynamicsTuning,
+        probability: impl Fn(usize) -> f32,
+    ) -> Vec<f32> {
+        let mut dynamics = VoiceDynamics::with_tuning(tuning);
         let mut output = Vec::with_capacity(input.len());
         let mut frame = [0.0_f32; INTERNAL_FRAME_SAMPLES];
         for (index, chunk) in input.chunks(INTERNAL_FRAME_SAMPLES).enumerate() {
@@ -1071,6 +1138,57 @@ mod tests {
     }
 
     #[test]
+    fn false_positive_click_without_energy_onset_stays_attenuated_after_a_held_boost() {
+        let tuning = DynamicsTuning {
+            energy_onset_db: 0.0,
+            expander_start_prob: 0.45,
+            expander_open_prob: 0.8,
+            ..DynamicsTuning::default()
+        };
+        let amp = db_to_linear(-20.0);
+        let burst = 5 * SECOND / 1000;
+        let mut input = sine(-40.0, 300.0, 2 * SECOND);
+        input.extend(vec![0.0_f32; SECOND]);
+        input.extend((0..burst).map(|i| amp * (2.0 * PI * 1000.0 * i as f32 / SAMPLE_RATE).sin()));
+        input.extend(vec![0.0_f32; SECOND / 2]);
+        let click_frame = 3 * SECOND / INTERNAL_FRAME_SAMPLES;
+        let output = run_tuned_by_frame(&input, tuning, |frame| {
+            if frame < 200 {
+                1.0
+            } else if frame == click_frame {
+                0.4
+            } else {
+                0.0
+            }
+        });
+        let lift = rms_db(&output[3 * SECOND / 2..2 * SECOND])
+            - rms_db(&input[3 * SECOND / 2..2 * SECOND]);
+        assert!(lift > 11.0, "held boost {lift}");
+        let click_in = peak(&input[3 * SECOND..]);
+        let click_out = peak(&output[3 * SECOND..]);
+        assert!(click_out <= click_in, "in {click_in} out {click_out}");
+        let attenuation = 20.0 * (click_in / click_out.max(1e-9)).log10();
+        assert!(attenuation >= 10.0, "attenuation {attenuation}");
+    }
+
+    #[test]
+    fn disabling_the_open_scale_and_guard_knobs_changes_behaviour() {
+        let tuning = DynamicsTuning {
+            boost_open_scale_db: 0.0,
+            onset_guard_ms: 0.0,
+            rise_cap_db_per_frame: 24.0,
+            ..DynamicsTuning::default()
+        };
+        assert_eq!(tuning.sanitized(), tuning);
+        let mut expander = DownwardExpander::with_tuning(&tuning);
+        expander.set_speech_probability(Some(0.0));
+        assert_eq!(expander.level_scale(), 1.0);
+        let mut default_expander = DownwardExpander::default();
+        default_expander.set_speech_probability(Some(0.0));
+        assert_eq!(default_expander.level_scale(), 0.0);
+    }
+
+    #[test]
     fn level_gain_is_held_through_a_pause_then_decays_after_long_silence() {
         let mut gain = LevelGain::default();
         feed_level(&mut gain, &sine(-30.0, 300.0, 3 * SECOND), 1.0);
@@ -1092,21 +1210,33 @@ mod tests {
         let mut click = [0.0_f32; INTERNAL_FRAME_SAMPLES];
         click[..20].fill(0.5);
 
-        let mut expander = DownwardExpander::default();
+        let tuning = DynamicsTuning {
+            energy_onset_db: 9.0,
+            ..DynamicsTuning::default()
+        };
+
+        let mut expander = DownwardExpander::with_tuning(&tuning);
         for _ in 0..50 {
             expander.set_frame_probability(Some(0.0), &silence);
         }
         expander.set_frame_probability(Some(0.4), &speech);
         assert_eq!(expander.target, 1.0);
 
-        let mut expander = DownwardExpander::default();
+        let mut disabled = DownwardExpander::default();
+        for _ in 0..50 {
+            disabled.set_frame_probability(Some(0.0), &silence);
+        }
+        disabled.set_frame_probability(Some(0.4), &speech);
+        assert!(disabled.target < 1.0, "target {}", disabled.target);
+
+        let mut expander = DownwardExpander::with_tuning(&tuning);
         for _ in 0..50 {
             expander.set_frame_probability(Some(0.0), &silence);
         }
         expander.set_frame_probability(Some(0.4), &click);
         assert!(expander.target < 0.5, "target {}", expander.target);
 
-        let mut expander = DownwardExpander::default();
+        let mut expander = DownwardExpander::with_tuning(&tuning);
         for _ in 0..50 {
             expander.set_frame_probability(Some(0.0), &silence);
         }
@@ -1157,6 +1287,12 @@ mod tests {
         assert_eq!(t.expander_release_ms, 40.0);
         assert_eq!(t.air_gain_db, 9.0);
         assert_eq!(t.air_freq_hz, 9000.0);
+        assert_eq!(t.energy_onset_db, 0.0);
+        assert_eq!(t.energy_onset_crest_max, 8.0);
+        assert_eq!(t.energy_onset_min_prob, 0.3);
+        assert_eq!(t.onset_guard_ms, 100.0);
+        assert_eq!(t.rise_cap_db_per_frame, 1.0);
+        assert_eq!(t.boost_open_scale_db, -5.0);
         assert_eq!(t.sanitized(), t);
     }
 

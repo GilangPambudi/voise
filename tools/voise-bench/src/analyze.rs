@@ -23,7 +23,7 @@ const POWER_FLOOR: f64 = 1e-10;
 const GATE_CAP_MS: f64 = 1375.0;
 const SCORE_TERM_CAP: f64 = 16.0;
 
-pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (5 ms), gate release 1 (50 ms), gate chatter 1 (2 transitions/s), onset ramp 2 each (1.5 dB); sweep bands not scored (Voicemod removes pure tones) and latency not scored";
+pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (5 ms), gate release 1 (50 ms), gate chatter 1 (2 transitions/s), onset ramp 2 each (1.5 dB), long-pause onset ramp 2 each (1.5 dB); sweep bands not scored (Voicemod removes pure tones) and latency not scored";
 const SYNC_MIN_CONFIDENCE: f64 = 0.2;
 const SYNC_CHECK_TOLERANCE_MS: f64 = 2.0;
 const SYNC_CHECK_SEARCH: usize = 480;
@@ -34,6 +34,10 @@ const ONSET_QUIET_FRAMES: usize = 25;
 const ONSET_MIN_PHRASE_FRAMES: usize = 100;
 const ONSET_WINDOWS: [(usize, usize); 3] = [(0, 2400), (2400, 7200), (7200, 19_200)];
 const ONSET_STEADY: (usize, usize) = (19_200, 48_000);
+const ONSET_LONG_STEADY: (usize, usize) = (48_000, 96_000);
+const ONSET_LONG_STEADY_FRAMES: usize = 200;
+const ONSET_LONG_QUIET_FRAMES: usize = 80;
+const ONSET_PRE_CAP_FRAMES: usize = 200;
 
 #[derive(Debug, Clone)]
 pub struct Metric {
@@ -350,7 +354,24 @@ fn chatter_rate(x: &[f32], layout: &Layout) -> Option<f64> {
     Some(events as f64 / (frames_total as f64 * FRAME as f64 / f64::from(RATE)))
 }
 
-fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
+struct Onset {
+    pos: usize,
+    short: bool,
+    long: bool,
+    phrase_frames: usize,
+}
+
+fn quiet_frames_before(x: &[f32], start: usize, thr: f64) -> usize {
+    let mut count = 0usize;
+    let mut e = start.min(x.len());
+    while count < ONSET_PRE_CAP_FRAMES && e >= FRAME && frame_db(x, e - FRAME) < thr {
+        count += 1;
+        e -= FRAME;
+    }
+    count
+}
+
+fn onset_positions(x: &[f32], sec: &Section) -> Vec<Onset> {
     let end = sec.end.min(x.len());
     let mut dbs = Vec::new();
     let mut s = sec.start;
@@ -363,6 +384,7 @@ fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
         return Vec::new();
     }
     let thr = percentile(&dbs, 0.95) - ONSET_BELOW_DB;
+    let pre_quiet = quiet_frames_before(x, sec.start, thr);
     let mut positions = Vec::new();
     let mut quiet_run = 0usize;
     for (i, &db) in dbs.iter().enumerate() {
@@ -370,7 +392,10 @@ fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
             quiet_run += 1;
             continue;
         }
-        if quiet_run >= ONSET_QUIET_FRAMES {
+        let total_quiet = quiet_run + if quiet_run == i { pre_quiet } else { 0 };
+        let short = quiet_run >= ONSET_QUIET_FRAMES;
+        let long = total_quiet >= ONSET_LONG_QUIET_FRAMES;
+        if short || long {
             let mut phrase_end = n;
             let mut run = 0usize;
             for (k, &d) in dbs.iter().enumerate().skip(i + 1) {
@@ -385,7 +410,12 @@ fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
                 }
             }
             if phrase_end - i >= ONSET_MIN_PHRASE_FRAMES {
-                positions.push(sec.start + i * FRAME);
+                positions.push(Onset {
+                    pos: sec.start + i * FRAME,
+                    short,
+                    long,
+                    phrase_frames: phrase_end - i,
+                });
             }
         }
         quiet_run = 0;
@@ -393,7 +423,7 @@ fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
     positions
 }
 
-fn onset_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f64; 3])> {
+fn all_onsets(input: &[f32], layout: &Layout) -> Vec<Onset> {
     let mut positions = Vec::new();
     for sec in &layout.sections {
         if sec.name.starts_with("speech")
@@ -403,17 +433,36 @@ fn onset_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f6
             positions.extend(onset_positions(input, sec));
         }
     }
+    positions
+}
+
+fn onset_ratio_db(input: &[f32], out: &[f32], p: usize, (a, b): (usize, usize)) -> f64 {
+    rms_db_range(out, p + a, p + b) - rms_db_range(input, p + a, p + b)
+}
+
+fn mean_finite(sums: &[f64], counts: &[usize]) -> Vec<f64> {
+    sums.iter()
+        .zip(counts.iter())
+        .map(|(&s, &c)| if c > 0 { s / c as f64 } else { f64::NAN })
+        .collect()
+}
+
+fn onset_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f64; 3])> {
+    let positions: Vec<Onset> = all_onsets(input, layout)
+        .into_iter()
+        .filter(|o| o.short)
+        .collect();
     if positions.is_empty() {
         return None;
     }
-    let ratio = |p: usize, (a, b): (usize, usize)| {
-        rms_db_range(out, p + a, p + b) - rms_db_range(input, p + a, p + b)
-    };
     let mut sums = [0.0_f64; 3];
     let mut used = 0usize;
-    for &p in &positions {
-        let steady = ratio(p, ONSET_STEADY);
-        let rel: Vec<f64> = ONSET_WINDOWS.iter().map(|&w| ratio(p, w) - steady).collect();
+    for o in &positions {
+        let steady = onset_ratio_db(input, out, o.pos, ONSET_STEADY);
+        let rel: Vec<f64> = ONSET_WINDOWS
+            .iter()
+            .map(|&w| onset_ratio_db(input, out, o.pos, w) - steady)
+            .collect();
         if rel.iter().all(|v| v.is_finite()) {
             for (s, v) in sums.iter_mut().zip(rel.iter()) {
                 *s += v;
@@ -427,6 +476,36 @@ fn onset_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f6
         [f64::NAN; 3]
     };
     Some((positions.len(), mean))
+}
+
+fn onset_long_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f64; 4])> {
+    let positions: Vec<Onset> = all_onsets(input, layout)
+        .into_iter()
+        .filter(|o| o.long)
+        .collect();
+    if positions.is_empty() {
+        return None;
+    }
+    let mut sums = [0.0_f64; 4];
+    let mut counts = [0usize; 4];
+    for o in &positions {
+        let steady = onset_ratio_db(input, out, o.pos, ONSET_STEADY);
+        let mut values = [f64::NAN; 4];
+        for (v, &w) in values.iter_mut().zip(ONSET_WINDOWS.iter()) {
+            *v = onset_ratio_db(input, out, o.pos, w) - steady;
+        }
+        if o.phrase_frames >= ONSET_LONG_STEADY_FRAMES {
+            values[3] = steady - onset_ratio_db(input, out, o.pos, ONSET_LONG_STEADY);
+        }
+        for ((sum, count), value) in sums.iter_mut().zip(counts.iter_mut()).zip(values.iter()) {
+            if value.is_finite() {
+                *sum += value;
+                *count += 1;
+            }
+        }
+    }
+    let mean = mean_finite(&sums, &counts);
+    Some((positions.len(), [mean[0], mean[1], mean[2], mean[3]]))
 }
 
 fn third_octave_centers() -> Vec<f64> {
@@ -636,6 +715,21 @@ pub fn measure(input: &[f32], layout: &Layout, out: &[f32]) -> Vec<Metric> {
             m.add("onset", key, "dB", value, 2.0, 1.5);
         }
         m.add("onset", "onset_count", "count", count as f64, 0.0, 1.0);
+    }
+
+    if let Some((count, ramp)) = onset_long_ramp(input, out, layout) {
+        for (key, value) in [
+            "onset_long_0_50",
+            "onset_long_50_150",
+            "onset_long_150_400",
+            "onset_long_400_1000_vs_1000_2000",
+        ]
+        .into_iter()
+        .zip(ramp)
+        {
+            m.add("onset_long", key, "dB", value, 2.0, 1.5);
+        }
+        m.add("onset_long", "onset_long_count", "count", count as f64, 0.0, 1.0);
     }
 
     if let Some(sec) = layout.get("sweep") {
@@ -897,6 +991,7 @@ fn group_title(group: &str) -> &'static str {
         "clicks" => "Clicks (peak change versus input)",
         "gate" => "Gate timing (5 bursts averaged) and chatter (open/close transitions per second in speech sections)",
         "onset" => "Phrase onset ramp (output-to-input level after each onset minus the 400-1000 ms level, dB; negative = fade-in)",
+        "onset_long" => "Long-pause onset ramp (phrase after >= 800 ms quiet, including section starts; same windows, last row is the 400-1000 ms level minus the 1000-2000 ms level, negative = slow fade-in)",
         "sweep" => "Sine sweep magnitude response (1/3 octave), not scored: Voicemod removes pure tones",
         _ => "Other",
     }
@@ -1225,6 +1320,63 @@ mod tests {
         assert_eq!(count, 3);
         assert!(ramp[0] < -6.0, "0-50 ms {}", ramp[0]);
         assert!(ramp[2] > -2.0, "150-400 ms {}", ramp[2]);
+    }
+
+    fn two_sections_with_long_gap() -> (Vec<f32>, Layout) {
+        let mut rng = crate::generate::Rng::new(91);
+        let len = 3 * RATE as usize;
+        let gap = RATE as usize;
+        let mut x: Vec<f32> = (0..len).map(|_| 0.1 * rng.uniform()).collect();
+        x.extend(std::iter::repeat_n(0.0_f32, gap));
+        x.extend((0..len).map(|_| 0.1 * rng.uniform()));
+        let layout = Layout {
+            sections: vec![
+                Section {
+                    name: "speech".to_string(),
+                    start: 0,
+                    end: len,
+                },
+                Section {
+                    name: "speech_b".to_string(),
+                    start: len + gap,
+                    end: 2 * len + gap,
+                },
+            ],
+        };
+        (x, layout)
+    }
+
+    #[test]
+    fn long_pause_onset_is_found_at_a_section_start_and_not_counted_as_short() {
+        let (x, layout) = two_sections_with_long_gap();
+        let (count, ramp) = onset_long_ramp(&x, &x, &layout).expect("long onsets");
+        assert_eq!(count, 1);
+        for v in ramp {
+            assert!(v.abs() < 1e-6, "ramp {v}");
+        }
+        assert!(onset_ramp(&x, &x, &layout).is_none());
+        let metrics = measure(&x, &layout, &x);
+        assert!(metrics.iter().any(|m| m.key == "onset_long_count" && m.value == 1.0));
+        assert!(metrics.iter().any(|m| m.key == "onset_long_0_50" && m.weight == 2.0));
+    }
+
+    #[test]
+    fn long_pause_ramp_detects_a_fast_and_a_slow_fade_in() {
+        let (x, layout) = two_sections_with_long_gap();
+        let start = 4 * RATE as usize;
+        let mut fast = x.clone();
+        let mut slow = x.clone();
+        for j in 0..3 * RATE as usize {
+            let tf = (j as f32 / 14_400.0).min(1.0);
+            fast[start + j] *= 10.0_f32.powf(-12.0 * (1.0 - tf) / 20.0);
+            let ts = (j as f32 / 96_000.0).min(1.0);
+            slow[start + j] *= 10.0_f32.powf(-12.0 * (1.0 - ts) / 20.0);
+        }
+        let (_, fast_ramp) = onset_long_ramp(&x, &fast, &layout).expect("long onsets");
+        assert!(fast_ramp[0] < -6.0, "0-50 ms {}", fast_ramp[0]);
+        assert!(fast_ramp[3].abs() < 1.0, "slow {}", fast_ramp[3]);
+        let (_, slow_ramp) = onset_long_ramp(&x, &slow, &layout).expect("long onsets");
+        assert!(slow_ramp[3] < -2.0, "slow {}", slow_ramp[3]);
     }
 
     #[test]
