@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 pub const RATE: u32 = 48_000;
 pub const SYNC_SECS: f32 = 0.5;
+pub const SYNC_BURST_SAMPLES: usize = 14_400;
+pub const SYNC_SPACING_SAMPLES: usize = 62_400;
+pub const SYNC_BURST_DB: f32 = -15.0;
 pub const GATE_SILENCE_SECS: f32 = 1.5;
 pub const GATE_BURST_SECS: f32 = 0.2;
 pub const STEP_LEVELS_DB: [f32; 5] = [-55.0, -45.0, -35.0, -25.0, -15.0];
@@ -135,6 +138,39 @@ pub fn sync_chirp() -> Vec<f32> {
             v
         })
         .collect()
+}
+
+pub fn sync_burst(speech: &[f32]) -> Vec<f32> {
+    let frame = 480;
+    let n = SYNC_BURST_SAMPLES.min(speech.len());
+    if n == 0 {
+        return Vec::new();
+    }
+    let dbs = frame_rms_db(speech, frame);
+    let start = if dbs.is_empty() {
+        0
+    } else {
+        let thr = percentile(&dbs, 0.95) - 6.0;
+        dbs.iter().position(|&d| d >= thr).unwrap_or(0) * frame
+    };
+    let start = start.min(speech.len() - n);
+    let mut burst = speech[start..start + n].to_vec();
+    let level = rms(&burst).max(1e-9);
+    let mut gain = db_to_lin(SYNC_BURST_DB) / level;
+    let peak = burst.iter().fold(0.0_f32, |m, v| m.max(v.abs())).max(1e-9);
+    if peak * gain > 0.9 {
+        gain = 0.9 / peak;
+    }
+    let fade = 240.min(n / 2);
+    for (i, v) in burst.iter_mut().enumerate() {
+        *v *= gain;
+        if i < fade {
+            *v *= i as f32 / fade as f32;
+        } else if i + fade >= n {
+            *v *= (n - 1 - i) as f32 / fade as f32;
+        }
+    }
+    burst
 }
 
 pub fn log_sweep(secs: f32, f0: f32, f1: f32, peak_db: f32) -> Vec<f32> {
@@ -379,7 +415,15 @@ pub fn build(
 ) -> (Vec<f32>, Layout) {
     let mut rng = Rng::new(0x5EED_1234_ABCD_0001);
     let mut b = Builder::new();
-    b.add("sync", &sync_chirp());
+    let burst = sync_burst(speech);
+    let sync_start = b.samples.len();
+    b.add("sync_a", &burst);
+    let pad = SYNC_SPACING_SAMPLES.saturating_sub(burst.len());
+    let silent_end = b.samples.len() + pad;
+    b.samples.resize(silent_end, 0.0);
+    b.add("sync_b", &burst);
+    let sync_end = b.samples.len();
+    b.mark("sync", sync_start, sync_end);
     b.gap();
     b.add("silence", &vec![0.0; 3 * RATE as usize]);
     b.gap();
@@ -543,7 +587,7 @@ pub fn run(opts: &GenOptions) -> Result<(), String> {
         samples.len() as f32 / RATE as f32,
         samples.len()
     );
-    println!("note: the sweep is a pure tone, denoisers may suppress it (response there is indicative only)");
+    println!("note: the sweep is a pure tone, denoisers may suppress it (reported but not scored)");
     for n in notes {
         println!("note: {n}");
     }
@@ -605,6 +649,10 @@ mod tests {
         let mut notes = Vec::new();
         let (samples, layout) = build(&speech, &[], &mut notes);
         assert!(layout.get("sync").is_some());
+        let a = layout.get("sync_a").expect("sync_a");
+        let b = layout.get("sync_b").expect("sync_b");
+        assert_eq!(b.start - a.start, SYNC_SPACING_SAMPLES);
+        assert_eq!(layout.get("sync").map(|s| (s.start, s.end)), Some((a.start, b.end)));
         assert!(layout.get("sweep").is_some());
         assert_eq!(layout.with_prefix("step_").len(), 5);
         assert_eq!(layout.with_prefix("speech_snr").len(), 3);

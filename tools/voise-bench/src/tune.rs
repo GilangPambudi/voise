@@ -38,7 +38,7 @@ pub fn fields() -> Vec<Field> {
         dyn_field!(max_gain_db, 0.0, 24.0),
         dyn_field!(speech_threshold_db, -70.0, -25.0),
         dyn_field!(gain_attack_ms, 1.0, 200.0),
-        dyn_field!(gain_rise_ms, 20.0, 2000.0),
+        dyn_field!(gain_rise_ms, 50.0, 2000.0),
         dyn_field!(pause_decay_ms, 50.0, 3000.0),
         dyn_field!(vad_decay_ms, 50.0, 2000.0),
         dyn_field!(gain_rise_prob, 0.2, 0.9),
@@ -49,9 +49,9 @@ pub fn fields() -> Vec<Field> {
         dyn_field!(expander_floor_db, -40.0, 0.0),
         dyn_field!(expander_start_prob, 0.0, 0.6),
         dyn_field!(expander_open_prob, 0.1, 0.9),
-        dyn_field!(expander_attack_ms, 0.5, 20.0),
-        dyn_field!(expander_hold_ms, 0.0, 500.0),
-        dyn_field!(expander_release_ms, 20.0, 800.0),
+        dyn_field!(expander_attack_ms, 1.0, 20.0),
+        dyn_field!(expander_hold_ms, 60.0, 500.0),
+        dyn_field!(expander_release_ms, 60.0, 800.0),
         dyn_field!(air_gain_db, -3.0, 9.0),
         dyn_field!(air_freq_hz, 3000.0, 14_000.0),
         Field {
@@ -128,10 +128,38 @@ pub fn format_tuning(cfg: &OfflineConfig) -> String {
     out
 }
 
-pub fn read_tuning_file(path: &Path, cfg: &mut OfflineConfig) -> Result<(), String> {
+pub fn tuning_value(text: &str, key: &str) -> Option<f32> {
+    let mut found = None;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+            && let Ok(value) = v.trim().parse::<f32>()
+        {
+            found = Some(value);
+        }
+    }
+    found
+}
+
+pub fn read_tuning_file(path: &Path, cfg: &mut OfflineConfig) -> Result<String, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("read {}: {e}", path.display()))?;
-    parse_tuning(&text, cfg)
+    parse_tuning(&text, cfg)?;
+    Ok(text)
+}
+
+pub fn clamp_to_bounds(cfg: &mut OfflineConfig) -> Vec<String> {
+    let mut changed = Vec::new();
+    for f in fields() {
+        let v = (f.get)(cfg);
+        let clamped = v.clamp(f.min, f.max);
+        if (clamped - v).abs() > 1e-9 {
+            (f.set)(cfg, clamped);
+            changed.push(format!("{} {} -> {}", f.name, v, clamped));
+        }
+    }
+    changed
 }
 
 struct Evaluator<'a> {
@@ -143,7 +171,12 @@ struct Evaluator<'a> {
 impl Evaluator<'_> {
     fn eval(&self, cfg: &OfflineConfig, df3: Option<Box<DfTract>>) -> Result<f64, String> {
         let out = offline::process(self.input, cfg, df3)?;
-        let alignment = analyze::align(self.input, &out.samples, OFFLINE_ALIGN_MAX_LAG_MS);
+        let alignment = analyze::align(
+            self.input,
+            self.layout,
+            &out.samples,
+            OFFLINE_ALIGN_MAX_LAG_MS,
+        );
         let aligned =
             analyze::shift_to_input(&out.samples, alignment.lag_samples, self.input.len());
         let metrics = analyze::measure(self.input, self.layout, &aligned);
@@ -229,13 +262,16 @@ pub fn run(args: &TuneArgs) -> Result<(), String> {
     let input = analyze::load_48k_mono(&args.input)?;
     let layout = Layout::read(&args.layout)?;
     let voicemod = analyze::load_48k_mono(&args.voicemod)?;
-    let vm_align = analyze::align(&input, &voicemod, args.max_lag_ms);
+    let vm_align = analyze::align(&input, &layout, &voicemod, args.max_lag_ms);
     println!(
         "voicemod aligned: lag {:.1} ms, confidence {:.2} ({})",
         vm_align.lag_ms(),
         vm_align.confidence,
         vm_align.method
     );
+    if let Some(e) = vm_align.marker_error_ms {
+        println!("voicemod second marker error {e:+.2} ms");
+    }
     let vm_aligned = analyze::shift_to_input(&voicemod, vm_align.lag_samples, input.len());
     let ev = Evaluator {
         input: &input,
@@ -259,6 +295,13 @@ pub fn run(args: &TuneArgs) -> Result<(), String> {
 
     let started = Instant::now();
     let mut best = args.base;
+    for change in clamp_to_bounds(&mut best) {
+        println!("start value clamped to bounds: {change}");
+    }
+    println!(
+        "start: mic input {}, eq bass {} mid {} treble {}",
+        best.mic_input, best.bass, best.mid, best.treble
+    );
     let mut best_score = evaluate_all(&ev, template_ref, &[best], 1)[0];
     println!(
         "start score {best_score:.4} ({:.1} s per run)",
@@ -373,6 +416,30 @@ mod tests {
         assert!(parse_tuning("max_gain_db 5", &mut cfg).is_err());
         assert!(parse_tuning("# only a note\n\nmax_gain_db = 5 # trailing\n", &mut cfg).is_ok());
         assert_eq!(cfg.tuning.max_gain_db, 5.0);
+    }
+
+    #[test]
+    fn anti_chatter_floors_are_enforced() {
+        let all = fields();
+        let min_of = |name: &str| all.iter().find(|f| f.name == name).expect(name).min;
+        assert!(min_of("expander_hold_ms") >= 60.0);
+        assert!(min_of("expander_release_ms") >= 60.0);
+        assert!(min_of("expander_attack_ms") >= 1.0);
+        assert!(min_of("gain_rise_ms") >= 50.0);
+        let mut cfg = OfflineConfig::default();
+        cfg.tuning.expander_hold_ms = 0.0;
+        cfg.tuning.expander_release_ms = 20.0;
+        let changed = clamp_to_bounds(&mut cfg);
+        assert_eq!(changed.len(), 2);
+        assert_eq!(cfg.tuning.expander_hold_ms, 60.0);
+        assert_eq!(cfg.tuning.expander_release_ms, 60.0);
+    }
+
+    #[test]
+    fn tuning_value_reads_the_last_matching_key() {
+        let text = "eq_bass = 40 # note\nmax_gain_db = 9\neq_bass = 45\n";
+        assert_eq!(tuning_value(text, "eq_bass"), Some(45.0));
+        assert_eq!(tuning_value(text, "eq_mid"), None);
     }
 
     #[test]

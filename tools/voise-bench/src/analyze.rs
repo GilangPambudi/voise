@@ -23,7 +23,12 @@ const POWER_FLOOR: f64 = 1e-10;
 const GATE_CAP_MS: f64 = 1375.0;
 const SCORE_TERM_CAP: f64 = 16.0;
 
-pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (10 ms), gate release 1 (50 ms), sweep bands 0.15 each (3 dB); latency not scored";
+pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (5 ms), gate release 1 (50 ms), gate chatter 1 (2 transitions/s); sweep bands not scored (Voicemod removes pure tones) and latency not scored";
+const SYNC_MIN_CONFIDENCE: f64 = 0.2;
+const SYNC_CHECK_TOLERANCE_MS: f64 = 2.0;
+const SYNC_CHECK_SEARCH: usize = 480;
+const CHATTER_MAX_FRAMES: usize = 12;
+const CHATTER_DROP_DB: f64 = 20.0;
 
 #[derive(Debug, Clone)]
 pub struct Metric {
@@ -296,6 +301,50 @@ fn gate_stats(x: &[f32], burst: &Section) -> Option<(f64, f64)> {
     Some((open, release))
 }
 
+fn chatter_events(dbs: &[f64], threshold: f64, max_frames: usize) -> usize {
+    let mut events = 0usize;
+    let mut down_at: Option<usize> = None;
+    let mut above = dbs.first().is_some_and(|&d| d >= threshold);
+    for (i, &d) in dbs.iter().enumerate() {
+        let now_above = d >= threshold;
+        if above && !now_above {
+            down_at = Some(i);
+        } else if !above
+            && now_above
+            && let Some(at) = down_at.take()
+            && i - at <= max_frames
+        {
+            events += 1;
+        }
+        above = now_above;
+    }
+    events
+}
+
+fn chatter_rate(x: &[f32], layout: &Layout) -> Option<f64> {
+    let mut events = 0usize;
+    let mut frames_total = 0usize;
+    for sec in layout.with_prefix("speech") {
+        let end = sec.end.min(x.len());
+        let mut dbs = Vec::new();
+        let mut s = sec.start;
+        while s + FRAME <= end {
+            dbs.push(frame_db(x, s));
+            s += FRAME;
+        }
+        if dbs.len() < 10 {
+            continue;
+        }
+        let level = percentile(&dbs, 0.9);
+        events += chatter_events(&dbs, level - CHATTER_DROP_DB, CHATTER_MAX_FRAMES);
+        frames_total += dbs.len();
+    }
+    if frames_total == 0 {
+        return None;
+    }
+    Some(events as f64 / (frames_total as f64 * FRAME as f64 / f64::from(RATE)))
+}
+
 fn third_octave_centers() -> Vec<f64> {
     (-13..=12)
         .map(|k| 1000.0 * 2.0_f64.powf(f64::from(k) / 3.0))
@@ -479,7 +528,7 @@ pub fn measure(input: &[f32], layout: &Layout, out: &[f32]) -> Vec<Metric> {
             "ms",
             stats.iter().map(|s| s.0).sum::<f64>() / n,
             1.0,
-            10.0,
+            5.0,
         );
         m.add(
             "gate",
@@ -491,6 +540,10 @@ pub fn measure(input: &[f32], layout: &Layout, out: &[f32]) -> Vec<Metric> {
         );
     }
 
+    if let Some(rate) = chatter_rate(out, layout) {
+        m.add("gate", "gate_chatter", "per s", rate, 1.0, 2.0);
+    }
+
     if let Some(sec) = layout.get("sweep") {
         for (fc, db) in sweep_response(input, out, sec) {
             m.add(
@@ -498,7 +551,7 @@ pub fn measure(input: &[f32], layout: &Layout, out: &[f32]) -> Vec<Metric> {
                 format!("sweep_{}Hz", fc.round() as u32),
                 "dB",
                 db,
-                0.15,
+                0.0,
                 3.0,
             );
         }
@@ -531,6 +584,7 @@ pub struct Alignment {
     pub lag_samples: usize,
     pub confidence: f64,
     pub method: &'static str,
+    pub marker_error_ms: Option<f64>,
 }
 
 impl Alignment {
@@ -539,17 +593,27 @@ impl Alignment {
     }
 }
 
-fn chirp_align(out: &[f32], max_lag: usize) -> Option<(usize, f64)> {
-    let template = sync_chirp();
+fn template_search(
+    out: &[f32],
+    template: &[f32],
+    lo: usize,
+    hi: usize,
+) -> Option<(usize, f64)> {
     let t_len = template.len();
-    let seg_len = out.len().min(max_lag + t_len);
+    let seg_start = lo.min(out.len());
+    let seg_end = hi.saturating_add(t_len).min(out.len());
+    if t_len == 0 || seg_end <= seg_start {
+        return None;
+    }
+    let out = &out[seg_start..seg_end];
+    let seg_len = out.len();
     if seg_len < t_len + 1 {
         return None;
     }
     let n = seg_len.next_power_of_two();
     let mut xr = vec![0.0_f64; n];
     let mut xi = vec![0.0_f64; n];
-    for (i, &v) in out[..seg_len].iter().enumerate() {
+    for (i, &v) in out.iter().enumerate() {
         xr[i] = f64::from(v);
     }
     let mut tr = vec![0.0_f64; n];
@@ -577,7 +641,7 @@ fn chirp_align(out: &[f32], max_lag: usize) -> Option<(usize, f64)> {
         prefix[i + 1] = prefix[i] + f64::from(v) * f64::from(v);
     }
     let mut best = (0usize, f64::NEG_INFINITY);
-    let last = (seg_len - t_len).min(max_lag);
+    let last = seg_len - t_len;
     for lag in 0..=last {
         let e = prefix[lag + t_len] - prefix[lag];
         let denom = (e * t_energy).sqrt();
@@ -589,7 +653,53 @@ fn chirp_align(out: &[f32], max_lag: usize) -> Option<(usize, f64)> {
             best = (lag, ncc);
         }
     }
-    best.1.is_finite().then_some(best)
+    best.1.is_finite().then_some((seg_start + best.0, best.1))
+}
+
+fn speech_sync_align(
+    input: &[f32],
+    marker_a: &Section,
+    marker_b: Option<&Section>,
+    out: &[f32],
+    max_lag: usize,
+) -> Option<Alignment> {
+    let template = input.get(marker_a.start..marker_a.end)?;
+    if template.len() < FRAME {
+        return None;
+    }
+    let (p1, confidence) = template_search(
+        out,
+        template,
+        marker_a.start,
+        marker_a.start.saturating_add(max_lag),
+    )?;
+    if confidence < SYNC_MIN_CONFIDENCE {
+        return None;
+    }
+    let mut marker_error_ms = None;
+    let mut method = "speech sync";
+    if let Some(b) = marker_b {
+        let spacing = b.start.checked_sub(marker_a.start)?;
+        let expected = p1 + spacing;
+        let (p2, c2) = template_search(
+            out,
+            template,
+            expected.saturating_sub(SYNC_CHECK_SEARCH),
+            expected + SYNC_CHECK_SEARCH,
+        )?;
+        let err_ms = (p2 as f64 - expected as f64) * 1000.0 / f64::from(RATE);
+        if c2 < SYNC_MIN_CONFIDENCE || err_ms.abs() > SYNC_CHECK_TOLERANCE_MS {
+            return None;
+        }
+        marker_error_ms = Some(err_ms);
+        method = "speech sync, second marker verified";
+    }
+    Some(Alignment {
+        lag_samples: p1 - marker_a.start,
+        confidence,
+        method,
+        marker_error_ms,
+    })
 }
 
 fn envelope_peaks(x: &[f32], limit: usize) -> Vec<f64> {
@@ -635,22 +745,36 @@ fn envelope_align(input: &[f32], out: &[f32], max_lag: usize) -> (usize, f64) {
     }
 }
 
-pub fn align(input: &[f32], out: &[f32], max_lag_ms: f32) -> Alignment {
+pub fn align(input: &[f32], layout: &Layout, out: &[f32], max_lag_ms: f32) -> Alignment {
     let max_lag = (max_lag_ms * RATE as f32 / 1000.0) as usize;
-    if let Some((lag, conf)) = chirp_align(out, max_lag)
-        && conf >= 0.2
-    {
-        return Alignment {
-            lag_samples: lag,
-            confidence: conf,
-            method: "sync chirp",
-        };
+    let fallback_method;
+    if let Some(marker_a) = layout.get("sync_a") {
+        if let Some(found) =
+            speech_sync_align(input, marker_a, layout.get("sync_b"), out, max_lag)
+        {
+            return found;
+        }
+        fallback_method = "envelope fallback (speech sync not found or failed its check)";
+    } else {
+        let chirp = sync_chirp();
+        if let Some((lag, conf)) = template_search(out, &chirp, 0, max_lag)
+            && conf >= SYNC_MIN_CONFIDENCE
+        {
+            return Alignment {
+                lag_samples: lag,
+                confidence: conf,
+                method: "sync chirp",
+                marker_error_ms: None,
+            };
+        }
+        fallback_method = "envelope fallback (chirp not found)";
     }
     let (lag, conf) = envelope_align(input, out, max_lag);
     Alignment {
         lag_samples: lag,
         confidence: conf,
-        method: "envelope fallback (chirp not found)",
+        method: fallback_method,
+        marker_error_ms: None,
     }
 }
 
@@ -677,8 +801,8 @@ fn group_title(group: &str) -> &'static str {
         "steps" => "Static level curve (level steps, active speech frames)",
         "noise" => "Speech plus fan noise",
         "clicks" => "Clicks (peak change versus input)",
-        "gate" => "Gate timing (5 bursts averaged)",
-        "sweep" => "Sine sweep magnitude response (1/3 octave, indicative: denoisers may suppress tones)",
+        "gate" => "Gate timing (5 bursts averaged) and chatter (open/close transitions per second in speech sections)",
+        "sweep" => "Sine sweep magnitude response (1/3 octave), not scored: Voicemod removes pure tones",
         _ => "Other",
     }
 }
@@ -697,8 +821,8 @@ pub struct Report {
 }
 
 pub fn build_report(inp: &Inputs) -> Report {
-    let a_voise = align(inp.input, inp.voise, inp.max_lag_ms);
-    let a_vm = align(inp.input, inp.voicemod, inp.max_lag_ms);
+    let a_voise = align(inp.input, inp.layout, inp.voise, inp.max_lag_ms);
+    let a_vm = align(inp.input, inp.layout, inp.voicemod, inp.max_lag_ms);
     let voise = shift_to_input(inp.voise, a_voise.lag_samples, inp.input.len());
     let vm = shift_to_input(inp.voicemod, a_vm.lag_samples, inp.input.len());
 
@@ -712,12 +836,15 @@ pub fn build_report(inp: &Inputs) -> Report {
     let _ = writeln!(md, "{SCORE_DESCRIPTION}\n");
     let _ = writeln!(md, "Total score: **{}**\n", fmt_value_prec(score));
     let _ = writeln!(md, "## Alignment and latency\n");
-    let _ = writeln!(md, "| signal | lag ms | confidence | method |");
-    let _ = writeln!(md, "| --- | --- | --- | --- |");
+    let _ = writeln!(md, "| signal | lag ms | confidence | second marker error ms | method |");
+    let _ = writeln!(md, "| --- | --- | --- | --- | --- |");
     for (name, a) in [("Voise", a_voise), ("Voicemod", a_vm)] {
+        let marker = a
+            .marker_error_ms
+            .map_or_else(|| "n/a".to_string(), |e| format!("{e:+.2}"));
         let _ = writeln!(
             md,
-            "| {name} | {:.1} | {:.2} | {} |",
+            "| {name} | {:.1} | {:.2} | {marker} | {} |",
             a.lag_ms(),
             a.confidence,
             a.method
@@ -870,11 +997,94 @@ mod tests {
         let lag = 7_321usize;
         let mut out = vec![0.0_f32; lag];
         out.extend(input.iter().map(|&v| v * 0.3));
-        let a = align(&input, &out, 600.0);
+        let a = align(&input, &Layout::default(), &out, 600.0);
         assert_eq!(a.method, "sync chirp");
         let err_ms = (a.lag_samples as f64 - lag as f64).abs() * 1000.0 / f64::from(RATE);
         assert!(err_ms < 1.0, "lag {} expected {lag}", a.lag_samples);
         assert!(a.confidence > 0.9);
+    }
+
+    fn noise_speech(secs: usize, seed: u64) -> Vec<f32> {
+        let mut rng = crate::generate::Rng::new(seed);
+        (0..secs * RATE as usize)
+            .map(|_| 0.05 * rng.uniform())
+            .collect()
+    }
+
+    #[test]
+    fn speech_burst_alignment_recovers_a_known_lag_and_verifies_the_second_marker() {
+        let speech = noise_speech(2, 21);
+        let mut notes = Vec::new();
+        let (input, layout) = crate::generate::build(&speech, &[], &mut notes);
+        let lag = 14_567usize;
+        let mut out = vec![0.0_f32; lag];
+        out.extend(input.iter().map(|&v| v * 0.3));
+        let a = align(&input, &layout, &out, 600.0);
+        assert_eq!(a.method, "speech sync, second marker verified");
+        let err_ms = (a.lag_samples as f64 - lag as f64).abs() * 1000.0 / f64::from(RATE);
+        assert!(err_ms < 1.0, "lag {} expected {lag}", a.lag_samples);
+        assert!(a.confidence > 0.9);
+        let marker = a.marker_error_ms.expect("marker error");
+        assert!(marker.abs() < 1.0, "marker error {marker}");
+    }
+
+    #[test]
+    fn speech_burst_alignment_falls_back_when_the_second_marker_is_missing() {
+        let speech = noise_speech(2, 22);
+        let mut notes = Vec::new();
+        let (input, layout) = crate::generate::build(&speech, &[], &mut notes);
+        let lag = 9_000usize;
+        let mut out = vec![0.0_f32; lag];
+        out.extend(input.iter().map(|&v| v * 0.3));
+        let b = layout.get("sync_b").expect("sync_b");
+        for v in &mut out[lag + b.start..lag + b.end] {
+            *v = 0.0;
+        }
+        let a = align(&input, &layout, &out, 600.0);
+        assert!(a.method.starts_with("envelope fallback"), "{}", a.method);
+        assert!(a.marker_error_ms.is_none());
+    }
+
+    #[test]
+    fn chatter_counts_short_dips_but_not_pauses_or_steady_signal() {
+        let mut rng = crate::generate::Rng::new(31);
+        let period = 14_400usize;
+        let loud = 12_000usize;
+        let mut x = Vec::new();
+        for _ in 0..10 {
+            for i in 0..period {
+                let a = if i < loud { 0.1 } else { 0.0005 };
+                x.push(a * rng.uniform());
+            }
+        }
+        let layout = Layout {
+            sections: vec![Section {
+                name: "speech".to_string(),
+                start: 0,
+                end: x.len(),
+            }],
+        };
+        let rate = chatter_rate(&x, &layout).expect("rate");
+        assert!((rate - 3.0).abs() < 1e-6, "rate {rate}");
+
+        let steady: Vec<f32> = (0..3 * RATE as usize).map(|_| 0.1 * rng.uniform()).collect();
+        assert_eq!(chatter_rate(&steady, &layout).expect("rate"), 0.0);
+
+        let mut paused = Vec::new();
+        for _ in 0..4 {
+            for i in 0..48_000usize {
+                let a = if i < 24_000 { 0.1 } else { 0.0005 };
+                paused.push(a * rng.uniform());
+            }
+        }
+        let layout = Layout {
+            sections: vec![Section {
+                name: "speech".to_string(),
+                start: 0,
+                end: paused.len(),
+            }],
+        };
+        assert_eq!(chatter_rate(&paused, &layout).expect("rate"), 0.0);
     }
 
     #[test]

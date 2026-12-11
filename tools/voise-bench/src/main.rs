@@ -13,15 +13,18 @@ use std::path::PathBuf;
 use voise_core::PresetId;
 
 const MAIN_STACK_BYTES: usize = 256 * 1024 * 1024;
+const TUNE_DEFAULT_MIC_INPUT: f32 = 100.0;
 
 const USAGE: &str = "voise-bench commands:
   gen      --speech <wav> [--clicks <wav>...] --out <dir> [--max-speech <secs, default 12>]
   offline  --in <wav> --out <wav> [--denoiser rnnoise|df3|off] [--tuning <file>] [--preset clean|flat]
            [--bass N --mid N --treble N] [--mic-input N] [--atten-lim <dB>]
+           (eq precedence: command line, then eq_* keys in --tuning, then defaults 50/80/50; used values are printed)
   analyze  --input <bench_input.wav> --layout <bench_layout.txt> --voise <wav> --voicemod <wav> --out <report.md>
            [--max-lag-ms N, default 1500]
   tune     --input <wav> --layout <txt> --voicemod <wav> --denoiser rnnoise|df3 [--iters N, default 4]
-           [--threads 1|2] [--tuning <start file>] [--max-lag-ms N] --out <best.toml>
+           [--threads 1|2] [--tuning <start file>] [--max-lag-ms N] [--mic-input N, default 100]
+           [--bass N --mid N --treble N (starting eq)] --out <best.toml>
   playrec  --in <wav> --out <wav> [--render <name, default CABLE Input>] [--capture <name, default Microphone (Voicemod)>]
            [--tail <secs, default 2>]";
 
@@ -78,13 +81,42 @@ impl Args {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EqSource {
+    Default,
+    TuningFile,
+    Cli,
+}
+
+impl EqSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::TuningFile => "tuning file",
+            Self::Cli => "command line",
+        }
+    }
+}
+
+fn resolve_eq(default: f32, file: Option<f32>, cli: Option<f32>) -> (f32, EqSource) {
+    if let Some(v) = cli {
+        (v, EqSource::Cli)
+    } else if let Some(v) = file {
+        (v, EqSource::TuningFile)
+    } else {
+        (default, EqSource::Default)
+    }
+}
+
 fn base_config(args: &Args, default_denoiser: DenoiserChoice) -> Result<OfflineConfig, String> {
     let mut cfg = OfflineConfig {
         denoiser: default_denoiser,
         ..OfflineConfig::default()
     };
+    let defaults = cfg;
+    let mut file_text = String::new();
     if let Some(path) = args.value("--tuning") {
-        tune::read_tuning_file(&PathBuf::from(path), &mut cfg)?;
+        file_text = tune::read_tuning_file(&PathBuf::from(path), &mut cfg)?;
     }
     if let Some(text) = args.value("--denoiser") {
         cfg.denoiser = DenoiserChoice::parse(text)?;
@@ -96,15 +128,30 @@ fn base_config(args: &Args, default_denoiser: DenoiserChoice) -> Result<OfflineC
             other => return Err(format!("unknown preset '{other}', use clean|flat")),
         };
     }
-    if let Some(v) = args.number::<f32>("--bass")? {
-        cfg.bass = v;
-    }
-    if let Some(v) = args.number::<f32>("--mid")? {
-        cfg.mid = v;
-    }
-    if let Some(v) = args.number::<f32>("--treble")? {
-        cfg.treble = v;
-    }
+    let (bass, bass_src) = resolve_eq(
+        defaults.bass,
+        tune::tuning_value(&file_text, "eq_bass"),
+        args.number::<f32>("--bass")?,
+    );
+    let (mid, mid_src) = resolve_eq(
+        defaults.mid,
+        tune::tuning_value(&file_text, "eq_mid"),
+        args.number::<f32>("--mid")?,
+    );
+    let (treble, treble_src) = resolve_eq(
+        defaults.treble,
+        tune::tuning_value(&file_text, "eq_treble"),
+        args.number::<f32>("--treble")?,
+    );
+    cfg.bass = bass;
+    cfg.mid = mid;
+    cfg.treble = treble;
+    println!(
+        "eq used: bass {bass} ({}), mid {mid} ({}), treble {treble} ({})",
+        bass_src.name(),
+        mid_src.name(),
+        treble_src.name()
+    );
     if let Some(v) = args.number::<f32>("--mic-input")? {
         cfg.mic_input = v;
     }
@@ -147,8 +194,16 @@ fn cmd_analyze(args: &Args) -> Result<(), String> {
     })
 }
 
+fn tune_base_config(args: &Args) -> Result<OfflineConfig, String> {
+    let mut base = base_config(args, DenoiserChoice::Rnnoise)?;
+    if args.number::<f32>("--mic-input")?.is_none() {
+        base.mic_input = TUNE_DEFAULT_MIC_INPUT;
+    }
+    Ok(base)
+}
+
 fn cmd_tune(args: &Args) -> Result<(), String> {
-    let base = base_config(args, DenoiserChoice::Rnnoise)?;
+    let base = tune_base_config(args)?;
     if base.denoiser == DenoiserChoice::Off {
         return Err("tune needs --denoiser rnnoise or df3".to_string());
     }
@@ -218,5 +273,38 @@ fn main() {
     if let Err(message) = result {
         eprintln!("error: {message}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Args {
+        Args(items.iter().map(|s| (*s).to_string()).collect())
+    }
+
+    #[test]
+    fn tune_mic_input_defaults_to_100_and_accepts_the_flag() {
+        let base = tune_base_config(&args(&[])).expect("base");
+        assert_eq!(base.mic_input, 100.0);
+        let base = tune_base_config(&args(&["--mic-input", "80"])).expect("base");
+        assert_eq!(base.mic_input, 80.0);
+        assert!(tune_base_config(&args(&["--mic-input", "x"])).is_err());
+    }
+
+    #[test]
+    fn tune_accepts_starting_eq_values() {
+        let base = tune_base_config(&args(&["--bass", "40", "--mid", "70", "--treble", "60"]))
+            .expect("base");
+        assert_eq!((base.bass, base.mid, base.treble), (40.0, 70.0, 60.0));
+    }
+
+    #[test]
+    fn eq_precedence_is_cli_then_file_then_default() {
+        assert_eq!(resolve_eq(50.0, None, None), (50.0, EqSource::Default));
+        assert_eq!(resolve_eq(50.0, Some(60.0), None), (60.0, EqSource::TuningFile));
+        assert_eq!(resolve_eq(50.0, Some(60.0), Some(30.0)), (30.0, EqSource::Cli));
+        assert_eq!(resolve_eq(50.0, None, Some(30.0)), (30.0, EqSource::Cli));
     }
 }
