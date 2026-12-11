@@ -30,6 +30,19 @@ const FAST_RELEASE_MS: f32 = 5.0;
 const TRANSIENT_POWER_RATIO: f32 = 16.0;
 const TRANSIENT_BLOCK_MS: f32 = 10.0;
 
+const TRANSIENT_CREST_MIN: f32 = 6.0;
+const TRANSIENT_JUMP_DB: f32 = 12.0;
+const TRANSIENT_SPEECH_PROB: f32 = 0.9;
+const TRANSIENT_MAX_BOOST_DB: f32 = 0.0;
+const TRANSIENT_HOLD_MS: f32 = 40.0;
+const TRANSIENT_HIGH_PROB_MS: f32 = 30.0;
+const TRANSIENT_RAMP_IN_MS: f32 = 2.0;
+const TRANSIENT_RAMP_OUT_MS: f32 = 20.0;
+const TRANSIENT_MIN_PEAK_POWER: f32 = 1e-7;
+const CREST_BLOCK_MS: f32 = 2.5;
+const CREST_BLOCKS: usize = 4;
+const CREST_BLOCK_SAMPLES: usize = INTERNAL_FRAME_SAMPLES / CREST_BLOCKS;
+
 const EXPANDER_FLOOR_DB: f32 = -18.0;
 const EXPANDER_ATTACK_MS: f32 = 2.0;
 const EXPANDER_HOLD_MS: f32 = 30.0;
@@ -97,6 +110,11 @@ pub struct DynamicsTuning {
     pub onset_guard_ms: f32,
     pub rise_cap_db_per_frame: f32,
     pub boost_open_scale_db: f32,
+    pub transient_crest_min: f32,
+    pub transient_jump_db: f32,
+    pub transient_speech_prob: f32,
+    pub transient_max_boost_db: f32,
+    pub transient_hold_ms: f32,
 }
 
 impl Default for DynamicsTuning {
@@ -129,6 +147,11 @@ impl Default for DynamicsTuning {
             onset_guard_ms: GAIN_ONSET_GUARD_MS,
             rise_cap_db_per_frame: GAIN_MAX_RISE_DB_PER_FRAME,
             boost_open_scale_db: BOOST_OPEN_SCALE_DB,
+            transient_crest_min: TRANSIENT_CREST_MIN,
+            transient_jump_db: TRANSIENT_JUMP_DB,
+            transient_speech_prob: TRANSIENT_SPEECH_PROB,
+            transient_max_boost_db: TRANSIENT_MAX_BOOST_DB,
+            transient_hold_ms: TRANSIENT_HOLD_MS,
         }
     }
 }
@@ -205,6 +228,26 @@ impl DynamicsTuning {
                 0.0,
                 d.boost_open_scale_db,
             ),
+            transient_crest_min: finite_or(
+                self.transient_crest_min,
+                1.0,
+                100.0,
+                d.transient_crest_min,
+            ),
+            transient_jump_db: finite_or(self.transient_jump_db, 1.0, 60.0, d.transient_jump_db),
+            transient_speech_prob: finite_or(
+                self.transient_speech_prob,
+                0.0,
+                1.0,
+                d.transient_speech_prob,
+            ),
+            transient_max_boost_db: finite_or(
+                self.transient_max_boost_db,
+                -24.0,
+                24.0,
+                d.transient_max_boost_db,
+            ),
+            transient_hold_ms: finite_or(self.transient_hold_ms, 0.0, 1000.0, d.transient_hold_ms),
         }
     }
 }
@@ -458,6 +501,20 @@ pub struct LevelGain {
     onset_guard_total: u32,
     rise_step: f32,
     open_scale: f32,
+    transient_crest: f32,
+    transient_jump_ratio: f32,
+    transient_speech_prob: f32,
+    transient_max_boost: f32,
+    transient_hold_total: u32,
+    transient_high_total: u32,
+    ref_coeff: f32,
+    ref_power: f32,
+    high_prob_run: u32,
+    trans_delay: u32,
+    trans_hold: u32,
+    limit_amt: f32,
+    limit_in_coeff: f32,
+    limit_out_coeff: f32,
 }
 
 impl Default for LevelGain {
@@ -498,6 +555,20 @@ impl LevelGain {
             rise_step: db_to_linear(tuning.rise_cap_db_per_frame / INTERNAL_FRAME_SAMPLES as f32)
                 - 1.0,
             open_scale: 1.0,
+            transient_crest: tuning.transient_crest_min,
+            transient_jump_ratio: 10.0_f32.powf(tuning.transient_jump_db / 10.0),
+            transient_speech_prob: tuning.transient_speech_prob,
+            transient_max_boost: db_to_linear(tuning.transient_max_boost_db),
+            transient_hold_total: ms_to_samples(tuning.transient_hold_ms),
+            transient_high_total: ms_to_samples(TRANSIENT_HIGH_PROB_MS),
+            ref_coeff: 1.0 - (-CREST_BLOCK_MS / LEVEL_WINDOW_MS).exp(),
+            ref_power: 0.0,
+            high_prob_run: 0,
+            trans_delay: 0,
+            trans_hold: 0,
+            limit_amt: 0.0,
+            limit_in_coeff: time_coeff(TRANSIENT_RAMP_IN_MS),
+            limit_out_coeff: time_coeff(TRANSIENT_RAMP_OUT_MS),
         }
     }
 
@@ -510,6 +581,11 @@ impl LevelGain {
         self.idle_samples = 0;
         self.onset_guard = 0;
         self.open_scale = 1.0;
+        self.ref_power = 0.0;
+        self.high_prob_run = 0;
+        self.trans_delay = 0;
+        self.trans_hold = 0;
+        self.limit_amt = 0.0;
     }
 
     pub fn set_open_scale(&mut self, scale: f32) {
@@ -607,7 +683,91 @@ impl LevelGain {
             self.gain += self.pause_coeff * (self.pause_cap - self.gain);
         }
 
-        x * (1.0 + (self.gain - 1.0) * self.open_scale)
+        let limiting = if self.trans_delay > 0 {
+            self.trans_delay -= 1;
+            false
+        } else if self.trans_hold > 0 {
+            self.trans_hold -= 1;
+            true
+        } else {
+            false
+        };
+        let (limit_target, limit_coeff) = if limiting {
+            (1.0, self.limit_in_coeff)
+        } else {
+            (0.0, self.limit_out_coeff)
+        };
+        self.limit_amt += limit_coeff * (limit_target - self.limit_amt);
+        if !limiting && self.limit_amt < 1e-4 {
+            self.limit_amt = 0.0;
+        }
+
+        let boost = 1.0 + (self.gain - 1.0) * self.open_scale;
+        let boost = if self.limit_amt > 0.0 && boost > self.transient_max_boost {
+            boost + self.limit_amt * (self.transient_max_boost - boost)
+        } else {
+            boost
+        };
+        x * boost
+    }
+
+    pub fn analyze_frame(
+        &mut self,
+        frame: &[f32; INTERNAL_FRAME_SAMPLES],
+        probability: Option<f32>,
+    ) {
+        let Some(prob) = valid_probability(probability) else {
+            self.high_prob_run = 0;
+            return;
+        };
+        let high = prob >= self.transient_speech_prob;
+        self.high_prob_run = if high {
+            self.high_prob_run.saturating_add(INTERNAL_FRAME_SAMPLES as u32)
+        } else {
+            0
+        };
+        let prob_low = !high;
+        let prob_short = high && self.high_prob_run < self.transient_high_total;
+
+        let mut first_hit: Option<usize> = None;
+        for block in 0..CREST_BLOCKS {
+            let start = block * CREST_BLOCK_SAMPLES;
+            let mut sum = 0.0_f32;
+            let mut peak_power = 0.0_f32;
+            for &s in &frame[start..start + CREST_BLOCK_SAMPLES] {
+                let s = if s.is_finite() { s } else { 0.0 };
+                let power = s * s;
+                sum += power;
+                if power > peak_power {
+                    peak_power = power;
+                }
+            }
+            let power = sum / CREST_BLOCK_SAMPLES as f32;
+            let crest = if power > 0.0 { peak_power / power } else { 0.0 };
+            let audible = peak_power > TRANSIENT_MIN_PEAK_POWER;
+            let peaky = audible && crest > self.transient_crest;
+            let jumped = audible
+                && power > self.ref_power * self.transient_jump_ratio
+                && crest > 0.5 * self.transient_crest;
+            if first_hit.is_none() && ((prob_low && (peaky || jumped)) || (prob_short && peaky)) {
+                first_hit = Some(block);
+            }
+            self.ref_power += self.ref_coeff * (power - self.ref_power);
+            if !self.ref_power.is_finite() {
+                self.ref_power = 0.0;
+            }
+        }
+
+        if let Some(block) = first_hit {
+            let frame_len = INTERNAL_FRAME_SAMPLES as u32;
+            if self.trans_hold > 0 {
+                self.trans_hold = self.trans_hold.max(frame_len + self.transient_hold_total);
+            } else {
+                let delay = (block * CREST_BLOCK_SAMPLES) as u32;
+                self.trans_delay = delay;
+                self.trans_hold = frame_len - delay + self.transient_hold_total;
+            }
+        }
     }
 }
 
@@ -728,6 +888,7 @@ impl VoiceDynamics {
     ) {
         self.expander
             .set_frame_probability(speech_probability, samples);
+        self.level_gain.analyze_frame(samples, speech_probability);
         self.level_gain.set_speech_probability(speech_probability);
         for sample in samples.iter_mut() {
             *sample = self.process_sample(*sample);
@@ -1293,7 +1454,97 @@ mod tests {
         assert_eq!(t.onset_guard_ms, 100.0);
         assert_eq!(t.rise_cap_db_per_frame, 1.0);
         assert_eq!(t.boost_open_scale_db, -5.0);
+        assert_eq!(t.transient_crest_min, 6.0);
+        assert_eq!(t.transient_jump_db, 12.0);
+        assert_eq!(t.transient_speech_prob, 0.9);
+        assert_eq!(t.transient_max_boost_db, 0.0);
+        assert_eq!(t.transient_hold_ms, 40.0);
         assert_eq!(t.sanitized(), t);
+    }
+
+    fn decaying_click(amp: f32, n: usize) -> Vec<f32> {
+        noise(0.0, n)
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s * amp * (-(i as f32) / 40.0).exp())
+            .collect()
+    }
+
+    fn voiced(rms_db: f32, n: usize, attack_ms: f32) -> Vec<f32> {
+        let harmonics = 6;
+        let norm = (0..harmonics)
+            .map(|k| 1.0 / ((k + 1) * (k + 1)) as f32)
+            .sum::<f32>();
+        let norm = (norm * 0.5).sqrt();
+        let amp = db_to_linear(rms_db) / norm;
+        let attack = attack_ms * 0.001 * SAMPLE_RATE;
+        (0..n)
+            .map(|i| {
+                let t = i as f32 / SAMPLE_RATE;
+                let body: f32 = (0..harmonics)
+                    .map(|k| {
+                        let h = (k + 1) as f32;
+                        (2.0 * PI * 150.0 * h * t).sin() / h
+                    })
+                    .sum();
+                amp * body * (i as f32 / attack).min(1.0)
+            })
+            .collect()
+    }
+
+    fn held_boost_then(tail_signal: Vec<f32>) -> Vec<f32> {
+        let mut input = sine(-40.0, 300.0, 2 * SECOND);
+        input.extend(vec![0.0_f32; SECOND]);
+        input.extend(tail_signal);
+        input.extend(vec![0.0_f32; SECOND / 2]);
+        input
+    }
+
+    #[test]
+    fn click_with_a_mid_probability_after_a_held_boost_is_never_louder_than_the_input() {
+        let click = decaying_click(db_to_linear(-20.0), 5 * SECOND / 1000);
+        let input = held_boost_then(click);
+        let click_frame = 3 * SECOND / INTERNAL_FRAME_SAMPLES;
+        let output = run_dynamics_by_frame(&input, |frame| {
+            if frame < 200 {
+                1.0
+            } else if frame == click_frame || frame == click_frame + 1 {
+                0.6
+            } else {
+                0.0
+            }
+        });
+        let lift = rms_db(&output[3 * SECOND / 2..2 * SECOND])
+            - rms_db(&input[3 * SECOND / 2..2 * SECOND]);
+        assert!(lift > 11.0, "held boost {lift}");
+        let click_in = peak(&input[3 * SECOND..]);
+        let click_out = peak(&output[3 * SECOND..]);
+        assert!(click_out <= click_in, "in {click_in} out {click_out}");
+    }
+
+    #[test]
+    fn voiced_onset_after_a_held_boost_reaches_full_level_within_fifty_ms() {
+        let phrase = voiced(-40.0, 2 * SECOND, 5.0);
+        let mut input = sine(-40.0, 300.0, 2 * SECOND);
+        input.extend(vec![0.0_f32; SECOND]);
+        input.extend(phrase);
+        let output = run_dynamics_by_frame(&input, |frame| {
+            if (200..300).contains(&frame) { 0.0 } else { 1.0 }
+        });
+        let steady = rms_db(&output[7 * SECOND / 2..4 * SECOND]);
+        let onset = rms_db(&output[3 * SECOND + SECOND * 3 / 100..3 * SECOND + SECOND / 20]);
+        assert!((onset - steady).abs() < 1.5, "steady {steady} onset {onset}");
+    }
+
+    #[test]
+    fn lone_click_with_zero_probability_after_a_held_boost_is_attenuated_by_twelve_db() {
+        let click = decaying_click(db_to_linear(-20.0), 5 * SECOND / 1000);
+        let input = held_boost_then(click);
+        let output = run_dynamics_by_frame(&input, |frame| if frame < 200 { 1.0 } else { 0.0 });
+        let click_in = peak(&input[3 * SECOND..]);
+        let click_out = peak(&output[3 * SECOND..]);
+        let attenuation = 20.0 * (click_in / click_out.max(1e-9)).log10();
+        assert!(attenuation >= 12.0, "attenuation {attenuation}");
     }
 
     #[test]
