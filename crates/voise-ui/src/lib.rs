@@ -110,10 +110,32 @@ impl VoiseUiApp {
                 CornerRadius::same(2),
                 tokens.accent,
             );
+            if self.state.active_tab == AppTab::Soundboard {
+                let button_h = views::soundboard::HEADER_BUTTON_H;
+                let center_y = bar_rect.center().y - 1.0;
+                let stop_w = views::soundboard::stop_all_button_width(ui);
+                let add_w = views::soundboard::add_sound_button_width(ui);
+                let stop_rect = Rect::from_center_size(
+                    pos2(bar_rect.right() - 20.0 - stop_w * 0.5, center_y),
+                    vec2(stop_w, button_h),
+                );
+                let add_rect = Rect::from_center_size(
+                    pos2(stop_rect.left() - 10.0 - add_w * 0.5, center_y),
+                    vec2(add_w, button_h),
+                );
+                let can_add = !self.state.soundboard.picker_busy;
+                if views::soundboard::add_sound_button(ui, &tokens, add_rect, can_add) {
+                    let ctx = ui.ctx().clone();
+                    views::soundboard::spawn_sound_picker(&mut self.state, &ctx);
+                }
+                if views::soundboard::stop_all_button(ui, &tokens, stop_rect) {
+                    self.state.send_engine(EngineCommand::StopAllSounds);
+                }
+            }
             return;
         }
 
-        let tabs = [(AppTab::Audio, "Audio"), (AppTab::Shortcuts, "Shortcuts")];
+        let tabs =[(AppTab::Audio, "Audio"), (AppTab::Shortcuts, "Shortcuts")];
 
         let mut cursor_x = bar_rect.left() + 20.0;
         let mut active_rel_x = 20.0_f32;

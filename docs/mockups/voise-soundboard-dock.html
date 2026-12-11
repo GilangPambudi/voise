@@ -32,6 +32,12 @@ body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar)
 .content{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:16px;position:relative;overflow:hidden;display:flex;flex-direction:column}
 .tabs{display:flex;gap:28px;padding:0 24px;border-bottom:1px solid var(--border);height:58px;align-items:flex-end}
 .tabs span{padding-bottom:16px;font-weight:600;font-size:15px;border-bottom:2px solid var(--accent)}
+.tab-actions{margin-left:auto;display:flex;gap:10px;padding-bottom:10px}
+.tab-actions.off{display:none}
+.tbtn{height:36px;border-radius:18px;display:flex;align-items:center;gap:6px;padding:0 14px 0 11px;font:600 13px Figtree,sans-serif;cursor:pointer}
+.tbtn.primary{border:0;background:var(--accent);color:var(--accent-fg)}
+.tbtn.danger{border:1px solid var(--red);background:var(--red-soft);color:var(--red)}
+.tbtn:hover{filter:brightness(.94)}
 .view{display:none;padding:22px 24px;flex:1;overflow:auto}
 .view.on{display:block}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;max-width:1100px}
@@ -55,17 +61,17 @@ body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar)
 
 .dockwrap{position:absolute;left:0;right:0;bottom:34px;height:72px;display:flex;justify-content:center;pointer-events:none}
 .stage{position:relative;width:0;height:72px}
-.pill{position:absolute;top:0;height:72px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:36px;box-shadow:0 6px 18px rgba(13,15,20,.10);pointer-events:auto;transition:transform .42s cubic-bezier(.22,.8,.24,1),opacity .3s ease}
-.main-pill{z-index:2;width:204px;transform:translateX(-102px)}
-.sb-pill{z-index:1;width:240px;transform:translateX(-120px) scale(.92);opacity:0}
-.sb .main-pill{transform:translateX(-228px)}
-.sb .sb-pill{transform:translateX(-12px) scale(1);opacity:1}
-.round{width:44px;height:44px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer}
+.pill{position:absolute;top:7px;height:58px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:36px;box-shadow:0 6px 18px rgba(13,15,20,.10);pointer-events:auto;transition:transform .42s cubic-bezier(.22,.8,.24,1),opacity .3s ease}
+.main-pill{z-index:2;width:166px;transform:translateX(-83px)}
+.sb-pill{z-index:1;width:112px;transform:translateX(-56px) scale(.92);opacity:0}
+.sb .main-pill{transform:translateX(-145px)}
+.sb .sb-pill{transform:translateX(33px) scale(1);opacity:1}
+.round{width:36px;height:36px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer}
 .power{background:var(--fg);color:var(--bg)}
-.mic{width:56px;height:56px;background:var(--red-soft);color:var(--red);border:2px solid var(--red)}
-.hp{width:40px;height:40px;background:var(--surface-2);color:var(--fg)}
-.add{height:44px;border:0;border-radius:22px;background:var(--accent);color:var(--accent-fg);font:600 13px Figtree,sans-serif;display:flex;align-items:center;gap:6px;padding:0 16px 0 12px;cursor:pointer}
-.stop{height:44px;border:1px solid var(--border);border-radius:22px;background:var(--surface);color:var(--fg);font:500 13px Figtree,sans-serif;display:flex;align-items:center;gap:6px;padding:0 16px 0 12px;cursor:pointer}
+.mic{width:44px;height:44px;background:var(--red-soft);color:var(--red);border:2px solid var(--red)}
+.hp{width:36px;height:36px;background:var(--surface-2);color:var(--fg)}
+.add{width:36px;height:36px;border:0;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;cursor:pointer}
+.stop{width:36px;height:36px;border:1px solid var(--red);border-radius:50%;background:var(--red-soft);color:var(--red);display:grid;place-items:center;cursor:pointer}
 .add:hover{filter:brightness(.92)}.stop:hover{background:var(--hover)}
 .status{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:var(--muted);font-size:13px}
 .status::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);margin-right:8px;vertical-align:middle}
@@ -87,7 +93,12 @@ body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar)
     <button data-view="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </nav>
   <section class="content" id="content">
-    <div class="tabs"><span id="tabname">Soundboard</span></div>
+    <div class="tabs"><span id="tabname">Soundboard</span>
+      <div class="tab-actions" id="tabactions">
+        <button class="tbtn primary"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add sound</button>
+        <button class="tbtn danger js-stop"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop all</button>
+      </div>
+    </div>
     <div class="hint">Klik ikon sidebar buat lihat animasinya</div>
 
     <div class="view" id="v-audio"><p class="placeholder">Halaman Audio (Basic/Mixer) seperti sekarang. Dock cuma satu pill.</p></div>
@@ -111,8 +122,8 @@ body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar)
     <div class="dockwrap sb" id="dock">
       <div class="stage">
         <div class="pill sb-pill">
-          <button class="add"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add sound</button>
-          <button class="stop"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop all</button>
+          <button class="add" aria-label="Add sound" title="Add sound"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="stop" aria-label="Stop all sounds" title="Stop all sounds"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
         </div>
         <div class="pill main-pill">
           <button class="round power" aria-label="Power"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></button>
@@ -130,13 +141,14 @@ const wave='<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="
 const kb='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>';
 const grid=document.getElementById('grid');
 names.forEach(n=>{const c=document.createElement('div');c.className='card';c.innerHTML='<div class="thumb"><span class="dots">···</span>'+wave+'</div><div class="name">'+n+'</div><button class="chip">'+kb+'Add shortcut</button>';c.querySelector('.thumb').onclick=()=>c.classList.toggle('playing');grid.appendChild(c);});
-document.querySelector('.stop').onclick=()=>document.querySelectorAll('.card.playing').forEach(c=>c.classList.remove('playing'));
+document.querySelectorAll('.stop,.js-stop').forEach(b=>b.onclick=()=>document.querySelectorAll('.card.playing').forEach(c=>c.classList.remove('playing')));
 const titles={audio:"Audio",soundboard:"Soundboard",settings:"Settings"};
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('on',x===b));
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.view));
   document.getElementById('tabname').textContent=titles[b.dataset.view];
   document.getElementById('dock').classList.toggle('sb',b.dataset.view==='soundboard');
+  document.getElementById('tabactions').classList.toggle('off',b.dataset.view!=='soundboard');
 });
 document.getElementById('theme').onclick=()=>document.body.classList.toggle('dark');
 </script>

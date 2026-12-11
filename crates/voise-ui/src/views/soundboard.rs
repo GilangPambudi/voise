@@ -4,7 +4,7 @@ use crate::state::UiState;
 use crate::theme::{ThemeTokens, font_medium, font_regular, font_semibold};
 use crate::views::shortcuts_tab::poll_in_window_key_fallback;
 use crate::widgets::cards::{KeybindAction, card_frame, ghost_button_styled, keybind_chip};
-use crate::widgets::slider::{slider_only, styled_slider};
+use crate::widgets::slider::slider_only;
 use crossbeam_channel::{Receiver, Sender};
 use egui::epaint::text::LayoutJob;
 use egui::{
@@ -64,7 +64,7 @@ pub struct SoundboardState {
     notice: Option<String>,
     renaming: Option<(String, String)>,
     thumbs: HashMap<String, Thumb>,
-    picker_busy: bool,
+    pub picker_busy: bool,
     tx: Sender<Message>,
     rx: Receiver<Message>,
 }
@@ -161,7 +161,7 @@ fn display_file_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-fn spawn_sound_picker(state: &mut UiState, ctx: &Context) {
+pub fn spawn_sound_picker(state: &mut UiState, ctx: &Context) {
     let Some(dir) = VoiseConfig::sounds_dir() else {
         state.soundboard.notice = Some("Voise could not find its data folder.".to_owned());
         return;
@@ -734,133 +734,84 @@ fn draw_tile(
     action
 }
 
-fn accent_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str, enabled: bool) -> bool {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font_semibold(13.0), tokens.accent_fg);
-    let width = galley.size().x + 28.0 + 16.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
-    let radius = CornerRadius::same(17);
+pub const HEADER_BUTTON_H: f32 = 36.0;
+
+fn header_button_width(ui: &Ui, label: &str) -> f32 {
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), font_semibold(13.0), Color32::WHITE)
+        .size()
+        .x
+        + 28.0
+        + 16.0
+}
+
+pub fn add_sound_button_width(ui: &Ui) -> f32 {
+    header_button_width(ui, "Add sound")
+}
+
+pub fn stop_all_button_width(ui: &Ui) -> f32 {
+    header_button_width(ui, "Stop all")
+}
+
+pub fn add_sound_button(ui: &mut Ui, tokens: &ThemeTokens, rect: Rect, enabled: bool) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with("header_add_sound"), Sense::click());
     let hovered = enabled && resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let alpha = if enabled { 1.0 } else { 0.45 };
     let fill = if hovered {
         tokens.accent.gamma_multiply(0.88)
+    } else if enabled {
+        tokens.accent
     } else {
-        tokens.accent.gamma_multiply(alpha)
+        tokens.accent.gamma_multiply(0.45)
     };
-    ui.painter().rect_filled(rect, radius, fill);
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + 18.0, rect.center().y),
-        vec2(14.0, 14.0),
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same((HEADER_BUTTON_H * 0.5) as u8), fill);
+    draw_plus(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(14.0, 14.0)),
+        tokens.accent_fg,
+        2.0,
     );
-    draw_plus(ui.painter(), icon_rect, tokens.accent_fg, 2.0);
     ui.painter().text(
         pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
-        label,
+        "Add sound",
         font_semibold(13.0),
         tokens.accent_fg,
     );
     enabled && resp.clicked()
 }
 
-fn stop_all_button(ui: &mut Ui, tokens: &ThemeTokens) -> bool {
-    let label = "Stop all";
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font_medium(13.0), tokens.fg);
-    let width = galley.size().x + 28.0 + 16.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
-    let radius = CornerRadius::same(17);
+pub fn stop_all_button(ui: &mut Ui, tokens: &ThemeTokens, rect: Rect) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with("header_stop_all"), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let fill = if resp.hovered() {
-        tokens.surface_hover
+        tokens.red.gamma_multiply(0.26)
     } else {
-        tokens.surface
+        tokens.red_soft
     };
+    let radius = CornerRadius::same((HEADER_BUTTON_H * 0.5) as u8);
     ui.painter().rect_filled(rect, radius, fill);
     ui.painter()
-        .rect_stroke(rect, radius, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+        .rect_stroke(rect, radius, Stroke::new(1.0, tokens.red), StrokeKind::Inside);
     draw_stop(
         ui.painter(),
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(15.0, 15.0)),
-        tokens.fg,
+        tokens.red,
         1.7,
     );
     ui.painter().text(
         pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
-        label,
-        font_medium(13.0),
-        tokens.fg,
+        "Stop all",
+        font_semibold(13.0),
+        tokens.red,
     );
     resp.clicked()
-}
-
-fn volume_row(ui: &mut Ui, tokens: &ThemeTokens, label: &str, value: &mut f32) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        ui.add_sized(
-            vec2(40.0, 24.0),
-            egui::Label::new(
-                RichText::new(label)
-                    .font(font_medium(12.5))
-                    .color(tokens.muted),
-            ),
-        );
-        let text = format!("{:.0}%", *value);
-        if styled_slider(ui, tokens, value, 0.0..=100.0, &text, 48.0, 24.0).changed() {
-            *value = value.round();
-            changed = true;
-        }
-    });
-    changed
-}
-
-fn header(ui: &mut Ui, state: &mut UiState, ctx: &Context) {
-    let tokens = state.tokens;
-    let wide = ui.available_width() >= 760.0;
-
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let can_add = !state.soundboard.picker_busy;
-        if accent_button(ui, &tokens, "Add sound", can_add) {
-            spawn_sound_picker(state, ctx);
-        }
-        if stop_all_button(ui, &tokens) {
-            state.send_engine(EngineCommand::StopAllSounds);
-        }
-        if wide {
-            ui.add_space(16.0);
-            sfx_sliders(ui, state, &tokens);
-        }
-    });
-    if !wide {
-        ui.horizontal(|ui| {
-            sfx_sliders(ui, state, &tokens);
-        });
-    }
-}
-
-fn sfx_sliders(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens) {
-    let mut changed = false;
-    let slot_w = ((ui.available_width() - 24.0) * 0.5).clamp(170.0, 260.0);
-    ui.allocate_ui(vec2(slot_w, 34.0), |ui| {
-        changed |= volume_row(ui, tokens, "Ears", &mut state.config.mixer.sfx_monitor);
-    });
-    ui.allocate_ui(vec2(slot_w, 34.0), |ui| {
-        changed |= volume_row(ui, tokens, "Mic", &mut state.config.mixer.sfx_virtual);
-    });
-    if changed {
-        state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
-        state.mark_config_dirty();
-    }
 }
 
 fn notices(ui: &mut Ui, state: &mut UiState) {
@@ -909,7 +860,7 @@ fn notices(ui: &mut Ui, state: &mut UiState) {
     }
 }
 
-fn empty_state(ui: &mut Ui, state: &mut UiState, ctx: &Context) {
+fn empty_state(ui: &mut Ui, state: &UiState) {
     let tokens = state.tokens;
     let full_w = ui.available_width();
     card_frame(&tokens).show(ui, |ui| {
@@ -927,10 +878,12 @@ fn empty_state(ui: &mut Ui, state: &mut UiState, ctx: &Context) {
             .font(font_regular(13.0))
             .color(tokens.muted),
         );
-        ui.add_space(12.0);
-        if accent_button(ui, &tokens, "Add sound", !state.soundboard.picker_busy) {
-            spawn_sound_picker(state, ctx);
-        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Use Add sound in the dock below.")
+                .font(font_medium(13.0))
+                .color(tokens.fg),
+        );
     });
 }
 
@@ -998,7 +951,6 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     poll_messages(&ctx, state);
     poll_in_window_key_fallback(ui, state);
 
-    header(ui, state, &ctx);
     notices(ui, state);
 
     if let Some(notice) = state.shortcut_conflict_notice.clone() {
@@ -1020,7 +972,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     }
 
     if state.config.soundboard.is_empty() {
-        empty_state(ui, state, &ctx);
+        empty_state(ui, state);
         return;
     }
 

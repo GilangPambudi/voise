@@ -1,6 +1,7 @@
 use crate::state::{DIAG_SECS, UiOutboundAction, UiState};
 use crate::theme::{ThemeTokens, font_medium, font_regular, font_semibold};
 use crate::widgets::cards::{card_frame, ghost_button, two_column_row};
+use crate::widgets::slider::styled_slider;
 use crate::widgets::toggle::pill_switch;
 use egui::{
     Align, Align2, Color32, ComboBox, CornerRadius, Layout, Pos2, Rect, Stroke, Ui, pos2, vec2,
@@ -379,4 +380,55 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             });
         },
     );
+
+    ui.add_space(14.0);
+    soundboard_volume_card(ui, state, &tokens);
+}
+
+fn volume_row(ui: &mut Ui, tokens: &ThemeTokens, label: &str, value: &mut f32) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.add_sized(
+            vec2(48.0, 28.0),
+            egui::Label::new(
+                egui::RichText::new(label)
+                    .font(font_medium(13.0))
+                    .color(tokens.muted),
+            ),
+        );
+        let text = format!("{:.0}%", *value);
+        if styled_slider(ui, tokens, value, 0.0..=100.0, &text, 48.0, 28.0).changed() {
+            *value = value.round();
+            changed = true;
+        }
+    });
+    changed
+}
+
+fn soundboard_volume_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens) {
+    let inner_w = (ui.available_width() - 34.0).max(160.0);
+    card_frame(tokens).show(ui, |ui| {
+        ui.set_width(inner_w);
+        ui.spacing_mut().item_spacing.y = 12.0;
+
+        ui.label(
+            egui::RichText::new("Soundboard volume")
+                .font(font_semibold(14.0))
+                .color(tokens.fg),
+        );
+        helper_text(
+            ui,
+            tokens,
+            "How loud sounds play in your headphones and for the people you talk to.",
+        );
+
+        let mut changed = false;
+        changed |= volume_row(ui, tokens, "Ears", &mut state.config.mixer.sfx_monitor);
+        changed |= volume_row(ui, tokens, "Mic", &mut state.config.mixer.sfx_virtual);
+        if changed {
+            state.send_engine(EngineCommand::SetMixerGains(state.config.mixer));
+            state.mark_config_dirty();
+        }
+    });
 }

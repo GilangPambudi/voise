@@ -1,24 +1,96 @@
-use crate::icons::{draw_headphones, draw_mic, draw_mic_off, draw_power};
-use crate::state::UiState;
+use crate::anim::eased_value;
+use crate::icons::{draw_headphones, draw_mic, draw_mic_off, draw_plus, draw_power, draw_stop};
+use crate::state::{AppTab, UiState};
 use crate::theme::font_medium;
+use crate::views::soundboard::spawn_sound_picker;
 use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use voise_core::EngineCommand;
 
 pub const DOCK_HEIGHT: f32 = 118.0;
+
+const MAIN_PILL_W: f32 = 168.0;
+const PILL_H: f32 = 58.0;
+const PILL_GAP: f32 = 12.0;
+const SB_PAD: f32 = 14.0;
+const SB_BUTTON_GAP: f32 = 10.0;
+const SB_ADD_SIZE: f32 = 36.0;
+const SB_STOP_SIZE: f32 = 36.0;
+const SB_PILL_W: f32 = SB_PAD * 2.0 + SB_ADD_SIZE + SB_BUTTON_GAP + SB_STOP_SIZE;
+const SB_SLIDE_SECS: f32 = 0.4;
+const SB_HIDDEN_SCALE: f32 = 0.92;
+const SB_INTERACTIVE_FROM: f32 = 0.6;
 
 pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
     let full_w = ui.available_width();
     let (dock_rect, _) = ui.allocate_exact_size(vec2(full_w, DOCK_HEIGHT), Sense::hover());
 
-    let pill_w = 168.0_f32;
-    let pill_h = 58.0_f32;
-    let pill_center_x = dock_rect.center().x;
+    let on_soundboard = state.active_tab == AppTab::Soundboard;
+    let slide = eased_value(
+        ui.ctx(),
+        ui.scope_id().with("dock_soundboard_slide"),
+        if on_soundboard { 1.0 } else { 0.0 },
+        SB_SLIDE_SECS,
+    );
+
+    let pill_w = MAIN_PILL_W;
+    let pill_h = PILL_H;
+    let dock_center_x = dock_rect.center().x;
+    let pair_w = MAIN_PILL_W + PILL_GAP + SB_PILL_W;
+    let pill_center_x = dock_center_x - (pair_w - MAIN_PILL_W) * 0.5 * slide;
     let pill_top = dock_rect.top() + 14.0;
     let pill_rect = Rect::from_min_size(
         pos2(pill_center_x - pill_w * 0.5, pill_top),
         vec2(pill_w, pill_h),
     );
+
+    let sb_scale = SB_HIDDEN_SCALE + (1.0 - SB_HIDDEN_SCALE) * slide;
+    let sb_center = pos2(
+        dock_center_x + (pair_w - SB_PILL_W) * 0.5 * slide,
+        pill_rect.center().y,
+    );
+    let sb_rect = Rect::from_center_size(sb_center, vec2(SB_PILL_W, pill_h) * sb_scale);
+    let add_rect = Rect::from_center_size(
+        pos2(
+            sb_center.x + (SB_PAD - SB_PILL_W * 0.5 + SB_ADD_SIZE * 0.5) * sb_scale,
+            sb_center.y,
+        ),
+        vec2(SB_ADD_SIZE, SB_ADD_SIZE) * sb_scale,
+    );
+    let stop_rect = Rect::from_center_size(
+        pos2(
+            sb_center.x + (SB_PILL_W * 0.5 - SB_PAD - SB_STOP_SIZE * 0.5) * sb_scale,
+            sb_center.y,
+        ),
+        vec2(SB_STOP_SIZE, SB_STOP_SIZE) * sb_scale,
+    );
+    let sb_interactive = on_soundboard && slide >= SB_INTERACTIVE_FROM;
+    let sb_visible = slide > 0.002;
+    let picker_busy = state.soundboard.picker_busy;
+    let mut add_hovered = false;
+    let mut stop_hovered = false;
+    if sb_interactive {
+        let add_resp = ui.interact(add_rect, ui.scope_id().with("dock_add_sound"), Sense::click());
+        if add_resp.hovered() && !picker_busy {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if add_resp.clicked() && !picker_busy {
+            let ctx = ui.ctx().clone();
+            spawn_sound_picker(state, &ctx);
+        }
+        add_hovered = add_resp.hovered() && !picker_busy;
+        add_resp.on_hover_text("Add sound");
+
+        let stop_resp = ui.interact(stop_rect, ui.scope_id().with("dock_stop_sounds"), Sense::click());
+        if stop_resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if stop_resp.clicked() {
+            state.send_engine(EngineCommand::StopAllSounds);
+        }
+        stop_hovered = stop_resp.hovered();
+        stop_resp.on_hover_text("Stop all sounds");
+    }
 
     let pwr_rect = Rect::from_center_size(
         pos2(pill_rect.left() + 14.0 + 18.0, pill_rect.center().y),
@@ -71,6 +143,63 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     }
 
     let painter = ui.painter();
+
+    if sb_visible {
+        let fade = slide.clamp(0.0, 1.0);
+        let sb_radius = CornerRadius::same((29.0 * sb_scale).round() as u8);
+        let mut sb_shadow = tokens.dock_shadow;
+        sb_shadow.color = sb_shadow.color.gamma_multiply(fade);
+        painter.add(sb_shadow.as_shape(sb_rect, sb_radius));
+        painter.rect_filled(sb_rect, sb_radius, tokens.surface.gamma_multiply(fade));
+        painter.rect_stroke(
+            sb_rect,
+            sb_radius,
+            Stroke::new(1.0, tokens.border.gamma_multiply(fade)),
+            StrokeKind::Inside,
+        );
+
+        let add_fill = if add_hovered {
+            tokens.accent.gamma_multiply(0.88)
+        } else if picker_busy {
+            tokens.accent.gamma_multiply(0.45)
+        } else {
+            tokens.accent
+        };
+        painter.circle_filled(
+            add_rect.center(),
+            add_rect.width() * 0.5,
+            add_fill.gamma_multiply(fade),
+        );
+        draw_plus(
+            painter,
+            Rect::from_center_size(add_rect.center(), vec2(20.0, 20.0) * sb_scale),
+            tokens.accent_fg.gamma_multiply(fade),
+            2.0,
+        );
+
+        let stop_fill = if stop_hovered {
+            tokens.red.gamma_multiply(0.26)
+        } else {
+            tokens.red_soft
+        };
+        painter.circle_filled(
+            stop_rect.center(),
+            stop_rect.width() * 0.5,
+            stop_fill.gamma_multiply(fade),
+        );
+        painter.circle_stroke(
+            stop_rect.center(),
+            stop_rect.width() * 0.5 - 0.5,
+            Stroke::new(1.0, tokens.red.gamma_multiply(fade)),
+        );
+        draw_stop(
+            painter,
+            Rect::from_center_size(stop_rect.center(), vec2(20.0, 20.0) * sb_scale),
+            tokens.red.gamma_multiply(fade),
+            1.8,
+        );
+    }
+
     painter.add(
         tokens
             .dock_shadow
@@ -167,7 +296,7 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     let galley = painter.layout_no_wrap(status_text.clone(), font_medium(13.0), tokens.muted);
     let total_status_w = 7.0 + 8.0 + galley.size().x;
     let status_y = pill_rect.bottom() + 20.0;
-    let start_x = pill_center_x - total_status_w * 0.5;
+    let start_x = dock_center_x - total_status_w * 0.5;
 
     painter.circle_filled(pos2(start_x + 3.5, status_y), 3.5, dot_color);
     painter.text(
