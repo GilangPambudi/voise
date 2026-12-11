@@ -139,6 +139,41 @@ pub fn draw_lightning(painter: &Painter, rect: Rect, color: Color32, stroke_widt
     painter.line(pts, stroke);
 }
 
+pub fn draw_waveform(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    let bars: [(f32, f32, f32); 6] = [
+        (3.0, 10.0, 14.0),
+        (7.0, 6.0, 18.0),
+        (11.0, 3.0, 21.0),
+        (15.0, 7.0, 17.0),
+        (19.0, 9.0, 15.0),
+        (22.0, 11.0, 13.0),
+    ];
+    for &(x, top, bottom) in &bars {
+        painter.line_segment([pt(rect, x, top), pt(rect, x, bottom)], stroke);
+    }
+}
+
+pub fn draw_plus(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line_segment([pt(rect, 12.0, 5.0), pt(rect, 12.0, 19.0)], stroke);
+    painter.line_segment([pt(rect, 5.0, 12.0), pt(rect, 19.0, 12.0)], stroke);
+}
+
+pub fn draw_stop(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    let square = Rect::from_min_max(pt(rect, 6.0, 6.0), pt(rect, 18.0, 18.0));
+    let r = (rect.width() * 2.0 / 24.0).round().clamp(1.0, 255.0) as u8;
+    painter.rect_stroke(square, CornerRadius::same(r), stroke, StrokeKind::Middle);
+}
+
+pub fn draw_dots(painter: &Painter, rect: Rect, color: Color32, _stroke_width: f32) {
+    let radius = (rect.width() * 1.6 / 24.0).max(1.0);
+    for &x in &[5.0_f32, 12.0, 19.0] {
+        painter.circle_filled(pt(rect, x, 12.0), radius, color);
+    }
+}
+
 pub fn draw_sliders(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
     let stroke = Stroke::new(stroke_width, color);
     painter.line_segment([pt(rect, 4.0, 21.0), pt(rect, 4.0, 14.0)], stroke);

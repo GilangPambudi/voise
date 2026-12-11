@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use voise_core::{KeyCode, KeyCombo, ModifierMask, PressedModifiers, ShortcutAction, ShortcutMap};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
     Action(ShortcutAction),
     PttChanged(bool),
+    PlaySound(String),
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -108,6 +109,10 @@ impl KeyboardStateMachine {
                 && action != ShortcutAction::PushToTalk
             {
                 return (Some(HotkeyEvent::Action(action)), None);
+            }
+
+            if let Some(sound_id) = shortcuts.find_matching_sound(self.modifiers, key) {
+                return (Some(HotkeyEvent::PlaySound(sound_id.to_owned())), None);
             }
 
             (None, None)
@@ -376,7 +381,7 @@ mod imp {
             HotkeyEvent::PttChanged(false) => {
                 let _ = unsafe { KillTimer(Some(hwnd), PTT_POLL_TIMER_ID) };
             }
-            HotkeyEvent::Action(_) => {}
+            HotkeyEvent::Action(_) | HotkeyEvent::PlaySound(_) => {}
         }
         let _ = ctx.event_tx.try_send(ev);
     }
@@ -933,6 +938,36 @@ pub use imp::HotkeyListener;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_shortcut_fires_play_event_once_per_press() {
+        let mut map = ShortcutMap::default();
+        map.set_sound_binding("snd-3", KeyCombo::single(KeyCode::F7));
+
+        let mut sm = KeyboardStateMachine::new();
+        assert_eq!(
+            sm.handle_key(KeyCode::F7, true, false, &map),
+            (Some(HotkeyEvent::PlaySound("snd-3".to_owned())), None)
+        );
+        assert_eq!(sm.handle_key(KeyCode::F7, true, false, &map), (None, None));
+        assert_eq!(sm.handle_key(KeyCode::F7, false, false, &map), (None, None));
+        assert_eq!(
+            sm.handle_key(KeyCode::F7, true, false, &map),
+            (Some(HotkeyEvent::PlaySound("snd-3".to_owned())), None)
+        );
+        assert_eq!(sm.handle_key(KeyCode::F8, true, false, &map), (None, None));
+    }
+
+    #[test]
+    fn sound_shortcut_is_not_fired_while_recording() {
+        let mut map = ShortcutMap::default();
+        map.set_sound_binding("snd-3", KeyCombo::single(KeyCode::F7));
+
+        let mut sm = KeyboardStateMachine::new();
+        let (event, combo) = sm.handle_key(KeyCode::F7, true, true, &map);
+        assert_eq!(event, None);
+        assert_eq!(combo, Some(KeyCombo::single(KeyCode::F7)));
+    }
 
     #[test]
     fn distinguishes_left_alt_and_suppresses_repeat() {

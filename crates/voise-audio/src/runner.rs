@@ -219,6 +219,7 @@ mod platform_runner {
     use crate::platform::render::{RenderStream, start_render};
     use crate::platform::sessions::SessionWatcher;
     use crate::platform::{ComGuard, MmcssGuard, StreamKind, enumerate_devices};
+    use crate::sounds::SoundEngine;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
@@ -247,6 +248,8 @@ mod platform_runner {
     const CUE_POLL: Duration = Duration::from_millis(5);
     const CUE_DEVICE_FLUSH: Duration = Duration::from_millis(150);
     const CUE_DEADLINE_SLACK: Duration = Duration::from_secs(3);
+    const SOUND_MONITOR_GRACE: Duration = Duration::from_secs(10);
+    const SOUND_MONITOR_FORCE_REBUILD: Duration = Duration::from_secs(20);
 
     struct ActiveCapture {
         _stream: CaptureStream,
@@ -654,6 +657,17 @@ mod platform_runner {
                     config,
                 };
                 let mut panic_guard = PanicGuard::default();
+                let mut sounds = SoundEngine::start(event_tx.clone());
+                if let Some(dir) = VoiseConfig::sounds_dir() {
+                    sounds.apply_defs(
+                        persist
+                            .config
+                            .soundboard
+                            .iter()
+                            .map(|entry| entry.to_def(&dir))
+                            .collect(),
+                    );
+                }
 
                 loop {
                     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -681,6 +695,8 @@ mod platform_runner {
                         let mut overload = OverloadMeter::default();
                         let mut diag: Option<ActiveDiagnostic> = None;
                         let mut cue_cancel: Option<Arc<AtomicBool>> = None;
+                        let mut sound_monitor_until = Instant::now();
+                        let mut sfx_480 = [0.0_f32; INTERNAL_FRAME_SAMPLES];
 
                         let mut cap_interleaved = vec![0.0_f32; 4096];
                         let mut mono_48k = Vec::with_capacity(4096);
@@ -733,7 +749,7 @@ mod platform_runner {
                                     EngineCommand::SetHearMyself(enabled) => {
                                         if persist.hear_myself != enabled {
                                             persist.hear_myself = enabled;
-                                            if enabled {
+                                            if enabled || !sounds.is_idle() {
                                                 needs_rebuild = true;
                                             } else {
                                                 monitor_render = None;
@@ -810,11 +826,42 @@ mod platform_runner {
                                         pipeline.apply_command(&cmd);
                                         record_command(&mut persist.replay, &cmd);
                                     }
+                                    EngineCommand::SetSounds(defs) => {
+                                        sounds.apply_defs(defs);
+                                        sounds.publish(&telemetry);
+                                    }
+                                    EngineCommand::PreloadSound(id) => {
+                                        sounds.preload(&id);
+                                    }
+                                    EngineCommand::PlaySound(id) => {
+                                        if monitor_render.is_none() {
+                                            last_reconnect_attempt =
+                                                Instant::now() - SOUND_MONITOR_FORCE_REBUILD;
+                                        }
+                                        sound_monitor_until = Instant::now() + SOUND_MONITOR_GRACE;
+                                        sounds.play(&id);
+                                        sounds.publish(&telemetry);
+                                    }
+                                    EngineCommand::StopAllSounds => {
+                                        sounds.stop_all();
+                                        sounds.publish(&telemetry);
+                                    }
                                     other => {
                                         pipeline.apply_command(&other);
                                         record_command(&mut persist.replay, &other);
                                     }
                                 }
+                            }
+
+                            sounds.poll();
+                            let sounds_busy = !sounds.is_idle() || sounds.has_pending_play();
+                            if sounds_busy {
+                                sound_monitor_until = Instant::now() + SOUND_MONITOR_GRACE;
+                            }
+                            let want_monitor =
+                                persist.hear_myself || Instant::now() < sound_monitor_until;
+                            if !want_monitor && monitor_render.is_some() {
+                                monitor_render = None;
                             }
 
                             if let Ok(df) = df_rx.try_recv()
@@ -924,7 +971,7 @@ mod platform_runner {
                             }
                             last_tick = now;
 
-                            let monitor_retry = persist.hear_myself
+                            let monitor_retry = want_monitor
                                 && monitor_resolvable
                                 && monitor_render.is_none();
                             let retry_base = if needs_rebuild || failed_attempts <= FAST_ATTEMPTS {
@@ -1019,7 +1066,7 @@ mod platform_runner {
                                         }
                                     }
 
-                                    if persist.hear_myself {
+                                    if want_monitor {
                                         if monitor_render.as_ref().map(|r| r.device_id.as_str())
                                             != resolved_mon.as_deref()
                                         {
@@ -1130,10 +1177,11 @@ mod platform_runner {
                                     if let Some(active) = diag.as_mut() {
                                         active.session.push_in48(&in_480);
                                     }
+                                    let sfx_active = sounds.render(&mut sfx_480);
                                     let start = Instant::now();
                                     pipeline.process_frame(
                                         &in_480,
-                                        None,
+                                        if sfx_active { Some(&sfx_480) } else { None },
                                         &mut out_virt_480,
                                         &mut out_mon_480,
                                         &telemetry,
@@ -1178,12 +1226,11 @@ mod platform_runner {
                                     if let Some(virt) = virtual_render.as_mut() {
                                         push_to_render(virt, &out_virt_480, &mut virt_interleaved);
                                     }
-                                    if persist.hear_myself
-                                        && let Some(mon) = monitor_render.as_mut()
-                                    {
+                                    if let Some(mon) = monitor_render.as_mut() {
                                         push_to_render(mon, &out_mon_480, &mut mon_interleaved);
                                     }
                                 }
+                                sounds.publish(&telemetry);
                                 backlog = frame_fifo.len() >= INTERNAL_FRAME_SAMPLES;
                             }
 

@@ -11,6 +11,7 @@ crossbeam-channel.workspace = true
 rtrb.workspace = true
 log.workspace = true
 thiserror.workspace = true
+symphonia.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pipewire.workspace = true

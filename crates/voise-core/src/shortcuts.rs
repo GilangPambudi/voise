@@ -421,8 +421,48 @@ impl ShortcutMap {
         if let Some(prev) = displaced {
             self.bindings.remove(&prev);
         }
+        self.sound_bindings.retain(|_, existing| *existing != combo);
         self.bindings.insert(action, combo);
         displaced
+    }
+
+    pub fn sound_with_combo(&self, combo: KeyCombo) -> Option<&str> {
+        self.sound_bindings
+            .iter()
+            .find(|&(_, existing)| *existing == combo)
+            .map(|(id, _)| id.as_str())
+    }
+
+    pub fn action_with_combo(&self, combo: KeyCombo) -> Option<ShortcutAction> {
+        self.bindings
+            .iter()
+            .find(|&(_, existing)| *existing == combo)
+            .map(|(&action, _)| action)
+    }
+
+    pub fn set_sound_binding(&mut self, sound_id: &str, combo: KeyCombo) {
+        self.bindings.retain(|_, existing| *existing != combo);
+        self.sound_bindings.retain(|id, existing| id == sound_id || *existing != combo);
+        self.sound_bindings.insert(sound_id.to_owned(), combo);
+    }
+
+    pub fn clear_sound_binding(&mut self, sound_id: &str) {
+        self.sound_bindings.remove(sound_id);
+    }
+
+    pub fn clear_all_sounds(&mut self) {
+        self.sound_bindings.clear();
+    }
+
+    pub fn retain_sound_bindings(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.sound_bindings.retain(|id, _| keep(id));
+    }
+
+    pub fn find_matching_sound(&self, pressed: PressedModifiers, key: KeyCode) -> Option<&str> {
+        self.sound_bindings
+            .iter()
+            .find(|(_, combo)| combo.key == key && combo.modifiers.matches(pressed))
+            .map(|(id, _)| id.as_str())
     }
 
     pub fn clear_binding(&mut self, action: ShortcutAction) {
@@ -502,5 +542,56 @@ mod tests {
         );
         assert_eq!(map.get(ShortcutAction::PushToTalk), None);
         assert_eq!(map.get(ShortcutAction::MuteToggle), Some(combo_q));
+    }
+
+    #[test]
+    fn sound_bindings_conflict_with_actions_and_each_other() {
+        let mut map = ShortcutMap::default();
+        let f5 = KeyCombo::single(KeyCode::F5);
+        let f6 = KeyCombo::single(KeyCode::F6);
+
+        map.set_binding(ShortcutAction::StopAllSounds, f5);
+        map.set_sound_binding("snd-1", f5);
+        assert_eq!(map.get(ShortcutAction::StopAllSounds), None);
+        assert_eq!(map.sound_with_combo(f5), Some("snd-1"));
+
+        map.set_sound_binding("snd-2", f5);
+        assert_eq!(map.sound_with_combo(f5), Some("snd-2"));
+        assert_eq!(map.sound_bindings.len(), 1);
+
+        map.set_sound_binding("snd-2", f6);
+        map.set_binding(ShortcutAction::MuteToggle, f6);
+        assert!(map.sound_bindings.is_empty());
+        assert_eq!(map.action_with_combo(f6), Some(ShortcutAction::MuteToggle));
+    }
+
+    #[test]
+    fn sound_shortcut_lookup_respects_modifiers() {
+        let mut map = ShortcutMap::default();
+        let ctrl_one = KeyCombo {
+            modifiers: ModifierMask {
+                any_ctrl: true,
+                ..ModifierMask::NONE
+            },
+            key: KeyCode::Digit1,
+        };
+        map.set_sound_binding("snd-7", ctrl_one);
+
+        let ctrl = PressedModifiers {
+            l_ctrl: true,
+            ..PressedModifiers::default()
+        };
+        assert_eq!(
+            map.find_matching_sound(ctrl, KeyCode::Digit1),
+            Some("snd-7")
+        );
+        assert_eq!(
+            map.find_matching_sound(PressedModifiers::default(), KeyCode::Digit1),
+            None
+        );
+        assert_eq!(map.find_matching_sound(ctrl, KeyCode::Digit2), None);
+
+        map.retain_sound_bindings(|id| id != "snd-7");
+        assert_eq!(map.find_matching_sound(ctrl, KeyCode::Digit1), None);
     }
 }

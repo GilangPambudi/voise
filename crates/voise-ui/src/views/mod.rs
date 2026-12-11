@@ -5,4 +5,5 @@ pub mod mixer_mode;
 pub mod right_panel;
 pub mod shortcuts_tab;
 pub mod sidebar;
+pub mod soundboard;
 pub mod titlebar;

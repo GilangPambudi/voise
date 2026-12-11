@@ -182,7 +182,7 @@ pub struct MixerGains {
 impl Default for MixerGains {
     fn default() -> Self {
         Self {
-            mic_input: 80.0,
+            mic_input: 100.0,
             voice_monitor: 100.0,
             voice_virtual: 100.0,
             sfx_monitor: 50.0,

@@ -6,6 +6,7 @@ pub mod devices;
 pub mod dsp_params;
 pub mod output_guard;
 pub mod shortcuts;
+pub mod soundboard;
 pub mod telemetry;
 
 pub use commands::{EngineCommand, EngineEvent};
@@ -19,4 +20,7 @@ pub use dsp_params::{
     NoiseGateParams, PresetId, ThemeMode,
 };
 pub use shortcuts::{KeyCode, KeyCombo, ModifierMask, PressedModifiers, ShortcutAction, ShortcutMap};
+pub use soundboard::{
+    MAX_SOUND_SECONDS, MAX_SOUND_VOICES, PlayMode, SoundDef, SoundEntry, sound_id_hash,
+};
 pub use telemetry::{AtomicTelemetry, TelemetrySnapshot};

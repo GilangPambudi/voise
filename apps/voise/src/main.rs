@@ -593,6 +593,12 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     egui_ctx.request_repaint();
                                 }
                             }
+                            HotkeyEvent::PlaySound(sound_id) => {
+                                send_audio(EngineCommand::PlaySound(sound_id));
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
                             HotkeyEvent::Action(action) => {
                                 match action {
                                     ShortcutAction::SwapPreset => {
@@ -692,7 +698,10 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     ShortcutAction::BringToFront => {
                                         show_window(&mut window_visible);
                                     }
-                                    ShortcutAction::PushToTalk | ShortcutAction::StopAllSounds => {}
+                                    ShortcutAction::StopAllSounds => {
+                                        send_audio(EngineCommand::StopAllSounds);
+                                    }
+                                    ShortcutAction::PushToTalk => {}
                                 }
                                 if window_visible {
                                     egui_ctx.request_repaint();

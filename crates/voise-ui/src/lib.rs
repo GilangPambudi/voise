@@ -80,10 +80,15 @@ impl VoiseUiApp {
             Stroke::new(1.0, tokens.border_subtle),
         );
 
-        if self.state.active_tab == AppTab::General {
+        let static_title = match self.state.active_tab {
+            AppTab::General => Some("Settings"),
+            AppTab::Soundboard => Some("Soundboard"),
+            AppTab::Audio | AppTab::Shortcuts => None,
+        };
+        if let Some(title) = static_title {
             let galley = ui
                 .painter()
-                .layout_no_wrap("Settings".to_owned(), font_semibold(14.0), tokens.fg);
+                .layout_no_wrap(title.to_owned(), font_semibold(14.0), tokens.fg);
             let title_w = galley.size().x + 24.0;
             let title_rect = Rect::from_min_max(
                 pos2(bar_rect.left() + 20.0, bar_rect.top() + 4.0),
@@ -92,7 +97,7 @@ impl VoiseUiApp {
             ui.painter().text(
                 title_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Settings",
+                title,
                 font_semibold(14.0),
                 tokens.fg,
             );
@@ -183,6 +188,9 @@ impl VoiseUiApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ghost_button(ui, &tokens, "Reset to default") {
                     self.state.config.reset_audio_defaults();
+                    self.state.send_engine(EngineCommand::SetInputDevice(None));
+                    self.state
+                        .send_engine(EngineCommand::SetMonitorOutputDevice(None));
                     self.state.send_engine(EngineCommand::SetNoiseGate {
                         enabled: self.state.config.noise_gate.enabled,
                         threshold_db: self.state.config.noise_gate.threshold_db,
@@ -325,6 +333,9 @@ impl eframe::App for VoiseUiApp {
                                                             &mut self.state,
                                                         );
                                                     });
+                                            }
+                                            AppTab::Soundboard => {
+                                                views::soundboard::show(ui, &mut self.state);
                                             }
                                         }
                                     });

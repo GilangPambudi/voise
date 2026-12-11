@@ -223,6 +223,10 @@ impl VoicePipeline {
             | EngineCommand::SetBypassWindowsFx(_)
             | EngineCommand::SetMuteSoundCues(_)
             | EngineCommand::SetGuardDefaultOutput(_)
+            | EngineCommand::SetSounds(_)
+            | EngineCommand::PreloadSound(_)
+            | EngineCommand::PlaySound(_)
+            | EngineCommand::StopAllSounds
             | EngineCommand::RefreshDevices
             | EngineCommand::StartDiagnosticCapture { .. }
             | EngineCommand::Shutdown => {}

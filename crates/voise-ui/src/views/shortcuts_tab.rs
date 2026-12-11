@@ -1,7 +1,7 @@
 use crate::state::{ShortcutsSubTab, UiState};
 use crate::theme::{ThemeTokens, font_medium, font_mono_medium, font_regular, font_semibold};
 use crate::widgets::cards::{
-    KeybindAction, card_frame, dimmed_group, ghost_button_styled, keybind_chip,
+    KeybindAction, card_frame, ghost_button_styled, keybind_chip,
     segmented_control_styled, shortcut_card_frame, two_column_row,
 };
 use egui::epaint::text::LayoutJob;
@@ -95,8 +95,8 @@ fn map_egui_key(key: Key) -> Option<KeyCode> {
     }
 }
 
-fn poll_in_window_key_fallback(ui: &Ui, state: &mut UiState) {
-    if state.recording_action.is_none() {
+pub fn poll_in_window_key_fallback(ui: &Ui, state: &mut UiState) {
+    if !state.is_recording_shortcut() {
         return;
     }
 
@@ -135,6 +135,7 @@ fn poll_in_window_key_fallback(ui: &Ui, state: &mut UiState) {
 
     if cancel {
         state.set_recording_action(None);
+        state.set_recording_sound(None);
     } else if let Some(combo) = captured {
         state.apply_recorded_combo(combo);
     }
@@ -145,7 +146,7 @@ fn action_subtitle(action: ShortcutAction, ptt_delay_ms: u32) -> Option<String> 
         ShortcutAction::SwapPreset => Some("Clean mic <-> Flat".to_owned()),
         ShortcutAction::SwitchDenoiser => Some("RNNoise <-> DeepFilterNet3".to_owned()),
         ShortcutAction::PushToTalk => Some(format!("Hold to talk · {ptt_delay_ms} ms release")),
-        ShortcutAction::StopAllSounds => Some("Soundboard · Phase 5".to_owned()),
+        ShortcutAction::StopAllSounds => Some("Stops every sound that is playing".to_owned()),
         _ => None,
     }
 }
@@ -231,6 +232,59 @@ fn shortcut_row(ui: &mut Ui, state: &mut UiState, action: ShortcutAction, disabl
     }
 }
 
+fn sound_shortcut_row(ui: &mut Ui, state: &mut UiState, index: usize) {
+    let tokens = state.tokens;
+    let Some(entry) = state.config.soundboard.get(index) else {
+        return;
+    };
+    let sound_id = entry.id.clone();
+    let name = entry.name.clone();
+    let subtitle = format!("Plays: {}", entry.play_mode.display_label());
+    let bound = state
+        .config
+        .shortcuts
+        .sound_bindings
+        .get(&sound_id)
+        .map(|c| c.display_string());
+    let is_recording = state.recording_sound.as_deref() == Some(sound_id.as_str());
+
+    let (row_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let chip_rect = Rect::from_min_size(
+        pos2(row_rect.right() - CHIP_W, row_rect.center().y - CHIP_H * 0.5),
+        vec2(CHIP_W, CHIP_H),
+    );
+    let text_w = (row_rect.width() - CHIP_W - 12.0).max(40.0);
+
+    let title = truncated_galley(ui, name, font_medium(13.0), tokens.fg, text_w);
+    let sub = truncated_galley(ui, subtitle, font_mono_medium(11.0), tokens.faint, text_w);
+    let title_h = title.size().y;
+    let top = row_rect.center().y - (title_h + 2.0 + sub.size().y) * 0.5;
+    ui.painter()
+        .galley(pos2(row_rect.left(), top), title, tokens.fg);
+    ui.painter()
+        .galley(pos2(row_rect.left(), top + title_h + 2.0), sub, tokens.faint);
+
+    let chip_id = ui.scope_id().with("sound_chip").with(&sound_id);
+    match keybind_chip(
+        ui,
+        &tokens,
+        chip_rect,
+        chip_id,
+        bound.as_deref(),
+        is_recording,
+        false,
+    ) {
+        KeybindAction::None => {}
+        KeybindAction::StartRecording => state.set_recording_sound(Some(sound_id)),
+        KeybindAction::CancelRecording => state.set_recording_sound(None),
+        KeybindAction::Clear => {
+            state.config.shortcuts.clear_sound_binding(&sound_id);
+            state.shortcut_conflict_notice = None;
+            state.mark_config_dirty();
+        }
+    }
+}
+
 fn truncated_galley(
     ui: &Ui,
     text: String,
@@ -256,7 +310,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             &mut state.shortcuts_sub_tab,
             &[
                 (ShortcutsSubTab::System, "System shortcuts"),
-                (ShortcutsSubTab::MyShortcuts, "My shortcuts · Soon"),
+                (ShortcutsSubTab::MyShortcuts, "My shortcuts"),
             ],
             false,
             true,
@@ -265,12 +319,17 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ghost_button_styled(ui, &tokens, "Clear all", true) {
                 state.set_recording_action(None);
-                state.config.shortcuts.clear_all();
+                state.set_recording_sound(None);
                 state.shortcut_conflict_notice = None;
-                state.send_engine(EngineCommand::SetPushToTalkMode {
-                    enabled: false,
-                    release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
-                });
+                if state.shortcuts_sub_tab == ShortcutsSubTab::MyShortcuts {
+                    state.config.shortcuts.clear_all_sounds();
+                } else {
+                    state.config.shortcuts.clear_all();
+                    state.send_engine(EngineCommand::SetPushToTalkMode {
+                        enabled: false,
+                        release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
+                    });
+                }
                 state.mark_config_dirty();
             }
         });
@@ -306,21 +365,35 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
 
     if state.shortcuts_sub_tab == ShortcutsSubTab::MyShortcuts {
         let full_w = ui.available_width();
-        card_frame(&tokens).show(ui, |ui| {
-            ui.set_width((full_w - 34.0).max(200.0));
-            ui.label(
-                egui::RichText::new("My shortcuts")
-                    .font(font_semibold(14.0))
-                    .color(tokens.fg),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Per-soundboard clip triggers and custom voice preset shortcuts will appear here in Phase 5.",
-                )
-                .font(font_regular(13.0))
-                .color(tokens.muted),
-            );
+        if state.config.soundboard.is_empty() {
+            card_frame(&tokens).show(ui, |ui| {
+                ui.set_width((full_w - 34.0).max(200.0));
+                ui.label(
+                    egui::RichText::new("My shortcuts")
+                        .font(font_semibold(14.0))
+                        .color(tokens.fg),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Sounds you add in the Soundboard show up here so you can give each one a global shortcut.",
+                    )
+                    .font(font_regular(13.0))
+                    .color(tokens.muted),
+                );
+            });
+            return;
+        }
+        shortcut_card_frame(&tokens).show(ui, |ui| {
+            let inner_w = (full_w - 30.0).max(160.0);
+            ui.set_width(inner_w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for index in 0..state.config.soundboard.len() {
+                if index > 0 {
+                    row_divider(ui, &tokens, inner_w);
+                }
+                sound_shortcut_row(ui, state, index);
+            }
         });
         return;
     }
@@ -355,9 +428,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 }
 
                 row_divider(ui, &tokens, inner_w);
-                dimmed_group(ui, false, |ui| {
-                    shortcut_row(ui, state, ShortcutAction::StopAllSounds, true);
-                });
+                shortcut_row(ui, state, ShortcutAction::StopAllSounds, false);
             });
         },
     );

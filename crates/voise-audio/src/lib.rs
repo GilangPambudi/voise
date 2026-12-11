@@ -2,6 +2,7 @@ pub mod cues;
 pub mod diagnostic;
 pub mod error;
 pub mod runner;
+pub mod sounds;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

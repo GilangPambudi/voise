@@ -1,5 +1,5 @@
 use crate::anim::{SLIDE_SECS, ease_out_cubic, eased_value};
-use crate::icons::{draw_gear, draw_keyboard, draw_lightning, draw_mic, draw_sliders};
+use crate::icons::{draw_gear, draw_keyboard, draw_mic, draw_sliders, draw_waveform};
 use crate::state::{AppTab, UiState};
 use egui::{Color32, CornerRadius, CursorIcon, Frame, Margin, Panel, Rect, Sense, Ui, pos2, vec2};
 
@@ -42,9 +42,9 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 },
                 NavItem {
                     id: "nav_soundboard",
-                    tab: None,
-                    tooltip: "Soundboard, coming later",
-                    draw_icon: draw_lightning,
+                    tab: Some(AppTab::Soundboard),
+                    tooltip: "Soundboard",
+                    draw_icon: draw_waveform,
                     rect: Rect::from_min_size(pos2(left_x, top_y + step), vec2(btn_size, btn_size)),
                 },
                 NavItem {

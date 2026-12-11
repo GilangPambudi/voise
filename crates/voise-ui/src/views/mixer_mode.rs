@@ -1,9 +1,9 @@
 use crate::icons::{draw_headphones, draw_mic};
 use crate::state::UiState;
 use crate::theme::{ThemeTokens, font_medium, font_semibold};
-use crate::widgets::cards::{card_frame, dimmed_group};
+use crate::widgets::cards::card_frame;
 use crate::widgets::slider::{value_chip, vertical_fader};
-use egui::{Align, Color32, Layout, Sense, Ui, vec2};
+use egui::{Align, Layout, Sense, Ui, vec2};
 use voise_core::EngineCommand;
 
 const CARD_H: f32 = 260.0;
@@ -21,7 +21,6 @@ fn fader_column(
     icon: FaderIcon,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
-    soon: bool,
 ) -> bool {
     let mut changed = false;
     ui.vertical_centered(|ui| {
@@ -55,17 +54,6 @@ fn fader_column(
                     tokens.faint
                 }),
         );
-
-        if soon {
-            let (badge_rect, _) = ui.allocate_exact_size(vec2(38.0, 14.0), Sense::hover());
-            ui.painter()
-                .rect_filled(badge_rect, egui::CornerRadius::same(4), Color32::TRANSPARENT);
-            ui.label(
-                egui::RichText::new("Soon")
-                    .font(font_semibold(10.5))
-                    .color(tokens.faint),
-            );
-        }
     });
     changed
 }
@@ -87,7 +75,6 @@ fn input_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, width: f32
                 FaderIcon::Mic,
                 &mut state.config.mixer.mic_input,
                 0.0..=150.0,
-                false,
             ) {
                 changed = true;
             }
@@ -114,7 +101,6 @@ fn channels_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, width: 
                     FaderIcon::Headphones,
                     &mut state.config.mixer.voice_monitor,
                     0.0..=100.0,
-                    false,
                 ) {
                     changed = true;
                 }
@@ -125,32 +111,29 @@ fn channels_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, width: 
                     FaderIcon::Mic,
                     &mut state.config.mixer.voice_virtual,
                     0.0..=100.0,
-                    false,
                 ) {
                     changed = true;
                 }
-                dimmed_group(&mut cols[2], false, |ui| {
-                    fader_column(
-                        ui,
-                        tokens,
-                        "SFX · Ears",
-                        FaderIcon::Headphones,
-                        &mut state.config.mixer.sfx_monitor,
-                        0.0..=100.0,
-                        true,
-                    );
-                });
-                dimmed_group(&mut cols[3], false, |ui| {
-                    fader_column(
-                        ui,
-                        tokens,
-                        "SFX · Mic",
-                        FaderIcon::Mic,
-                        &mut state.config.mixer.sfx_virtual,
-                        0.0..=100.0,
-                        true,
-                    );
-                });
+                if fader_column(
+                    &mut cols[2],
+                    tokens,
+                    "SFX · Ears",
+                    FaderIcon::Headphones,
+                    &mut state.config.mixer.sfx_monitor,
+                    0.0..=100.0,
+                ) {
+                    changed = true;
+                }
+                if fader_column(
+                    &mut cols[3],
+                    tokens,
+                    "SFX · Mic",
+                    FaderIcon::Mic,
+                    &mut state.config.mixer.sfx_virtual,
+                    0.0..=100.0,
+                ) {
+                    changed = true;
+                }
             });
         });
     });
@@ -175,7 +158,6 @@ fn output_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, width: f3
                     FaderIcon::Headphones,
                     &mut state.config.mixer.master_monitor,
                     0.0..=100.0,
-                    false,
                 ) {
                     changed = true;
                 }
@@ -186,7 +168,6 @@ fn output_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, width: f3
                     FaderIcon::Mic,
                     &mut state.config.mixer.master_virtual,
                     0.0..=100.0,
-                    false,
                 ) {
                     changed = true;
                 }

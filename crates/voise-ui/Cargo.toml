@@ -10,3 +10,7 @@ eframe.workspace = true
 egui.workspace = true
 crossbeam-channel.workspace = true
 log.workspace = true
+image.workspace = true
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+rfd.workspace = true

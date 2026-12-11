@@ -1,5 +1,6 @@
 use crate::dsp_params::{DenoiserEngine, EqParams, MixerGains, NoiseGateParams, PresetId, ThemeMode};
 use crate::shortcuts::ShortcutMap;
+use crate::soundboard::{SoundEntry, sanitize_sounds};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -43,6 +44,7 @@ pub struct VoiseConfig {
     pub mute_sound_cues: bool,
     pub guard_default_output: bool,
     pub shortcuts: ShortcutMap,
+    pub soundboard: Vec<SoundEntry>,
 }
 
 impl Default for VoiseConfig {
@@ -68,6 +70,7 @@ impl Default for VoiseConfig {
             mute_sound_cues: true,
             guard_default_output: true,
             shortcuts: ShortcutMap::default(),
+            soundboard: Vec::new(),
         }
     }
 }
@@ -78,11 +81,24 @@ impl VoiseConfig {
             .map(|dirs| dirs.config_dir().join("config.toml"))
     }
 
+    pub fn sounds_dir() -> Option<PathBuf> {
+        Self::default_config_path()
+            .and_then(|path| path.parent().map(|dir| dir.join("sounds")))
+    }
+
+    pub fn sound_images_dir() -> Option<PathBuf> {
+        Self::sounds_dir().map(|dir| dir.join("images"))
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.noise_gate = self.noise_gate.clamped();
         self.clean_mic_eq = self.clean_mic_eq.clamped();
         self.flat_eq = self.flat_eq.clamped();
         self.mixer = self.mixer.clamped();
+        self.soundboard = sanitize_sounds(self.soundboard);
+        let known: Vec<&str> = self.soundboard.iter().map(|s| s.id.as_str()).collect();
+        self.shortcuts
+            .retain_sound_bindings(|id| known.contains(&id));
         self
     }
 
@@ -101,6 +117,8 @@ impl VoiseConfig {
     }
 
     pub fn reset_audio_defaults(&mut self) {
+        self.input_device_id = None;
+        self.monitor_device_id = None;
         self.noise_gate = NoiseGateParams::default();
         self.clean_mic_eq = EqParams::clean_mic();
         self.flat_eq = EqParams::flat();
@@ -153,6 +171,7 @@ impl VoiseConfig {
 mod tests {
     use super::*;
     use crate::shortcuts::{KeyCode, KeyCombo, ModifierMask, ShortcutAction};
+    use crate::soundboard::PlayMode;
 
     #[test]
     fn config_round_trip_with_shortcuts_and_presets() {
@@ -183,6 +202,75 @@ mod tests {
         let loaded = VoiseConfig::load_from_path(&path);
         assert!(loaded.recovered_from_corrupt.is_none());
         assert_eq!(loaded.config, cfg);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_audio_defaults_returns_devices_to_auto_and_mic_to_100() {
+        let mut cfg = VoiseConfig {
+            input_device_id: Some("mic-1".into()),
+            monitor_device_id: Some("hp-1".into()),
+            ..VoiseConfig::default()
+        };
+        cfg.mixer.mic_input = 40.0;
+        cfg.reset_audio_defaults();
+        assert_eq!(cfg.input_device_id, None);
+        assert_eq!(cfg.monitor_device_id, None);
+        assert_eq!(cfg.mixer.mic_input, 100.0);
+    }
+
+    #[test]
+    fn config_round_trip_with_sounds_and_sound_shortcuts() {
+        let dir = std::env::temp_dir().join(format!("voise_cfg_snd_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut cfg = VoiseConfig {
+            soundboard: vec![
+                SoundEntry {
+                    id: "snd-1".into(),
+                    name: "Air horn".into(),
+                    file: "Air horn.mp3".into(),
+                    image: Some("horn.png".into()),
+                    play_mode: PlayMode::StopOthers,
+                    volume: 80.0,
+                },
+                SoundEntry {
+                    id: "snd-2".into(),
+                    name: "Clap".into(),
+                    file: "clap.wav".into(),
+                    image: None,
+                    play_mode: PlayMode::Toggle,
+                    volume: 100.0,
+                },
+            ],
+            ..VoiseConfig::default()
+        };
+        cfg.shortcuts
+            .sound_bindings
+            .insert("snd-1".into(), KeyCombo::single(KeyCode::F5));
+
+        cfg.save_to_path(&path).expect("save config");
+        let loaded = VoiseConfig::load_from_path(&path);
+        assert!(loaded.recovered_from_corrupt.is_none());
+        assert_eq!(loaded.config, cfg);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_without_soundboard_loads_with_empty_list() {
+        let dir = std::env::temp_dir().join(format!("voise_cfg_old_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(&path, "theme = \"light\"\n\n[mixer]\nmic_input = 90.0\n").expect("write");
+
+        let loaded = VoiseConfig::load_from_path(&path);
+        assert!(loaded.recovered_from_corrupt.is_none());
+        assert!(loaded.config.soundboard.is_empty());
+        assert_eq!(loaded.config.mixer.mic_input, 90.0);
 
         let _ = fs::remove_dir_all(&dir);
     }
