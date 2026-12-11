@@ -12,5 +12,7 @@ path = "src/main.rs"
 [dependencies]
 voise-core.workspace = true
 voise-dsp.workspace = true
-voise-audio.workspace = true
 deep-filter-rt.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+voise-audio.workspace = true
