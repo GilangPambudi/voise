@@ -1,3 +1,4 @@
+pub mod bench_io;
 pub mod capture;
 pub mod endpoint_name;
 pub mod hotplug;

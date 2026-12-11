@@ -1,5 +1,8 @@
 use std::f32::consts::PI;
-use voise_core::{EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE};
+use voise_core::{EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE, PresetId};
+
+const CLEAN_MIC_BASS_OFFSET_DB: f32 = -2.4;
+const CLEAN_MIC_TREBLE_OFFSET_DB: f32 = -2.4;
 
 const LOW_SHELF_HZ: f32 = 120.0;
 const LOW_SHELF_SLOPE: f32 = 0.707;
@@ -124,10 +127,18 @@ impl Biquad {
 #[derive(Debug, Clone)]
 pub struct VocalEq {
     params: EqParams,
+    preset: PresetId,
     bypassed: bool,
     low: Biquad,
     mid: Biquad,
     high: Biquad,
+}
+
+fn preset_offsets_db(preset: PresetId) -> (f32, f32) {
+    match preset {
+        PresetId::CleanMic => (CLEAN_MIC_BASS_OFFSET_DB, CLEAN_MIC_TREBLE_OFFSET_DB),
+        PresetId::Flat => (0.0, 0.0),
+    }
 }
 
 impl Default for VocalEq {
@@ -138,8 +149,13 @@ impl Default for VocalEq {
 
 impl VocalEq {
     pub fn new(params: EqParams) -> Self {
+        Self::with_preset(params, PresetId::Flat)
+    }
+
+    pub fn with_preset(params: EqParams, preset: PresetId) -> Self {
         let mut eq = Self {
             params: params.clamped(),
+            preset,
             bypassed: true,
             low: Biquad::default(),
             mid: Biquad::default(),
@@ -162,14 +178,29 @@ impl VocalEq {
         }
     }
 
+    pub fn set_preset(&mut self, preset: PresetId) {
+        if self.preset != preset {
+            self.preset = preset;
+            self.recompute();
+        }
+    }
+
     fn recompute(&mut self) {
-        self.bypassed = self.params.is_eq_flat();
-        self.low
-            .set_low_shelf(LOW_SHELF_HZ, LOW_SHELF_SLOPE, self.params.bass_db());
+        let (bass_offset, treble_offset) = preset_offsets_db(self.preset);
+        self.bypassed =
+            self.params.is_eq_flat() && bass_offset == 0.0 && treble_offset == 0.0;
+        self.low.set_low_shelf(
+            LOW_SHELF_HZ,
+            LOW_SHELF_SLOPE,
+            self.params.bass_db() + bass_offset,
+        );
         self.mid
             .set_peaking(MID_PEAK_HZ, MID_PEAK_Q, self.params.mid_db());
-        self.high
-            .set_high_shelf(HIGH_SHELF_HZ, HIGH_SHELF_SLOPE, self.params.treble_db());
+        self.high.set_high_shelf(
+            HIGH_SHELF_HZ,
+            HIGH_SHELF_SLOPE,
+            self.params.treble_db() + treble_offset,
+        );
     }
 
     pub fn reset(&mut self) {
@@ -223,13 +254,50 @@ mod tests {
     #[test]
     fn clean_mic_boosts_1800_hz_presence() {
         let mut flat = VocalEq::new(EqParams::flat());
-        let mut clean = VocalEq::new(EqParams::clean_mic());
+        let mut clean = VocalEq::with_preset(EqParams::clean_mic(), PresetId::CleanMic);
 
         let flat_rms = sine_rms_after_eq(&mut flat, 1800.0);
         let clean_rms = sine_rms_after_eq(&mut clean, 1800.0);
 
         let boost_db = 20.0 * (clean_rms / flat_rms).log10();
         assert!(boost_db > 2.5 && boost_db < 4.5, "boost {boost_db}");
+    }
+
+    #[test]
+    fn clean_mic_preset_offsets_bass_and_treble_at_slider_fifty() {
+        let mut flat = VocalEq::new(EqParams::flat());
+        let mut clean = VocalEq::with_preset(EqParams::flat(), PresetId::CleanMic);
+
+        for hz in [50.0_f32, 20_000.0] {
+            let flat_rms = sine_rms_after_eq(&mut flat, hz);
+            let clean_rms = sine_rms_after_eq(&mut clean, hz);
+            let diff_db = 20.0 * (clean_rms / flat_rms).log10();
+            assert!((diff_db + 2.4).abs() < 0.5, "hz {hz} diff {diff_db}");
+        }
+
+        let flat_rms = sine_rms_after_eq(&mut flat, 1000.0);
+        let clean_rms = sine_rms_after_eq(&mut clean, 1000.0);
+        let diff_db = 20.0 * (clean_rms / flat_rms).log10();
+        assert!(diff_db.abs() < 0.3, "mid diff {diff_db}");
+    }
+
+    #[test]
+    fn flat_preset_ignores_clean_mic_offsets_and_switching_presets_recomputes() {
+        let mut eq = VocalEq::with_preset(EqParams::flat(), PresetId::Flat);
+        let original = [0.123_f32; INTERNAL_FRAME_SAMPLES];
+        let mut buf = original;
+        eq.process_frame(&mut buf);
+        assert_eq!(buf, original);
+
+        eq.set_preset(PresetId::CleanMic);
+        let rms = sine_rms_after_eq(&mut eq, 20_000.0);
+        eq.set_preset(PresetId::Flat);
+        eq.reset();
+        let flat_rms = sine_rms_after_eq(&mut eq, 20_000.0);
+        assert!(rms < flat_rms * 0.8, "clean {rms} flat {flat_rms}");
+        let mut buf = original;
+        eq.process_frame(&mut buf);
+        assert_eq!(buf, original);
     }
 
     #[test]
