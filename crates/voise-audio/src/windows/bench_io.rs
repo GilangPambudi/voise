@@ -51,7 +51,6 @@ struct CaptureOut {
 
 struct CaptureReady {
     rate: u32,
-    channels: u16,
     started: Instant,
 }
 
@@ -146,7 +145,6 @@ fn capture_inner(
     let started = Instant::now();
     let _ = ready_tx.send(Ok(CaptureReady {
         rate,
-        channels,
         started,
     }));
 
