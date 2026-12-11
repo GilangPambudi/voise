@@ -50,8 +50,8 @@ pub fn fields() -> Vec<Field> {
         dyn_field!(expander_start_prob, 0.0, 0.6),
         dyn_field!(expander_open_prob, 0.1, 0.9),
         dyn_field!(expander_attack_ms, 1.0, 20.0),
-        dyn_field!(expander_hold_ms, 60.0, 500.0),
-        dyn_field!(expander_release_ms, 60.0, 800.0),
+        dyn_field!(expander_hold_ms, 20.0, 500.0),
+        dyn_field!(expander_release_ms, 30.0, 800.0),
         dyn_field!(air_gain_db, -3.0, 9.0),
         dyn_field!(air_freq_hz, 3000.0, 14_000.0),
         Field {
@@ -422,8 +422,8 @@ mod tests {
     fn anti_chatter_floors_are_enforced() {
         let all = fields();
         let min_of = |name: &str| all.iter().find(|f| f.name == name).expect(name).min;
-        assert!(min_of("expander_hold_ms") >= 60.0);
-        assert!(min_of("expander_release_ms") >= 60.0);
+        assert!(min_of("expander_hold_ms") >= 20.0);
+        assert!(min_of("expander_release_ms") >= 30.0);
         assert!(min_of("expander_attack_ms") >= 1.0);
         assert!(min_of("gain_rise_ms") >= 50.0);
         let mut cfg = OfflineConfig::default();
@@ -431,8 +431,8 @@ mod tests {
         cfg.tuning.expander_release_ms = 20.0;
         let changed = clamp_to_bounds(&mut cfg);
         assert_eq!(changed.len(), 2);
-        assert_eq!(cfg.tuning.expander_hold_ms, 60.0);
-        assert_eq!(cfg.tuning.expander_release_ms, 60.0);
+        assert_eq!(cfg.tuning.expander_hold_ms, 20.0);
+        assert_eq!(cfg.tuning.expander_release_ms, 30.0);
     }
 
     #[test]
