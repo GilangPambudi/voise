@@ -438,7 +438,7 @@ mod tests {
         assert!(out[cue.len() * 2..].iter().all(|s| *s == 0.0));
         let cue_energy: f32 = cue.iter().map(|s| s * s).sum();
         let out_energy: f32 = out.iter().map(|s| s * s).sum();
-        assert!((out_energy - 2.0 * cue_energy).abs() < 1e-3);
+        assert!((out_energy - 2.0 * cue_energy).abs() <= 1e-4 * cue_energy.max(1.0));
     }
 
     #[test]
