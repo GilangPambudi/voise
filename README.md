@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/Rust-2024_edition-orange" alt="Rust 2024">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue" alt="Windows | Linux">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+  <a href="https://github.com/GilangPambudi/voise/releases/latest"><img src="https://img.shields.io/github/v/release/GilangPambudi/voise?include_prereleases&label=release" alt="Latest release"></a>
 </p>
 
 Voise sits between your microphone and every app that listens to it. It removes fan hum, room noise, keyboard and mouse clicks, shapes your voice with a vocal chain, and sends the result to a virtual cable, so Discord, Zoom, OBS, games and browsers all hear the cleaned voice.
@@ -88,7 +89,7 @@ The Voicemod measurements above were made on Windows. Linux support is newer and
 ## Getting started
 
 1. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) and set `CABLE Input` and `CABLE Output` to 48 kHz in the Windows sound settings.
-2. Download `voise.exe` from the latest successful [CI run](https://github.com/GilangPambudi/voise/actions/workflows/ci.yml) on `main` (artifact `voise-windows-x64-<commit>`).
+2. Download `voise.exe` from the [latest release](https://github.com/GilangPambudi/voise/releases/latest). Newer development builds are attached to each successful [CI run](https://github.com/GilangPambudi/voise/actions/workflows/ci.yml) (artifact `voise-windows-x64-<commit>`, GitHub login needed).
 3. Start Voise, pick your microphone, and keep the Clean mic preset.
 4. In Discord, Zoom, OBS or a game, choose `CABLE Output (VB-Audio Virtual Cable)` as the input device and turn off that app's own noise suppression.
 
@@ -122,7 +123,7 @@ cargo test --workspace
 
 1. Close the remaining click gap with a dedicated transient suppressor.
 2. Lift very quiet speech like Voicemod does.
-3. Signed releases instead of CI artifacts.
+3. Code-signed releases.
 4. Soundboard and voice effects.
 5. Run the Voicemod-style measurements on Linux as well.
 
