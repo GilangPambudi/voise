@@ -3,79 +3,103 @@ name: Voise CI & Release Build
 on:
   push:
     branches: [main, develop, "feat/**", "fix/**"]
+    tags: ["stable-*", "v*"]
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
     inputs:
       release_build:
-        description: "Build release voise.exe artifact"
+        description: "Build with the full release profile (LTO) instead of the fast profile"
         required: false
-        default: "true"
+        default: true
         type: boolean
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check-and-build:
+  windows-lint:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check if Rust workspace exists
-        id: check_cargo
-        shell: pwsh
-        run: |
-          if (Test-Path "Cargo.toml") {
-            "exists=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "exists=false" >> $env:GITHUB_OUTPUT
-            Write-Host "No Cargo.toml yet (Phase 0 docs only) - skipping Rust build."
-          }
-          if (Test-Path "apps/voise/Cargo.toml") {
-            "has_bin=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "has_bin=false" >> $env:GITHUB_OUTPUT
-          }
-
       - name: Install Rust toolchain
-        if: steps.check_cargo.outputs.exists == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-          components: clippy, rustfmt
+          components: clippy
 
       - name: Restore Cargo cache
-        if: steps.check_cargo.outputs.exists == 'true'
         uses: Swatinem/rust-cache@v2
-
-      - name: Check workspace
-        if: steps.check_cargo.outputs.exists == 'true'
-        run: cargo check --workspace --all-targets
+        with:
+          key: lint
 
       - name: Run clippy
-        if: steps.check_cargo.outputs.exists == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Run unit tests
-        if: steps.check_cargo.outputs.exists == 'true'
-        run: cargo test --workspace
+  windows-exe:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Build release binary (voise.exe)
-        if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: cargo build --release --bin voise --bin voise-bench
+      - name: Choose build profile
+        id: profile
+        shell: pwsh
+        run: |
+          $full = "${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release_build) }}"
+          if ($full -eq "true") {
+            "args=--release" >> $env:GITHUB_OUTPUT
+            "dir=release" >> $env:GITHUB_OUTPUT
+          } else {
+            "args=--profile fast" >> $env:GITHUB_OUTPUT
+            "dir=fast" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: exe-${{ steps.profile.outputs.dir }}
+
+      - name: Build voise.exe and voise-bench.exe
+        run: cargo build ${{ steps.profile.outputs.args }} --bin voise --bin voise-bench
 
       - name: Upload voise.exe artifact
-        if: steps.check_cargo.outputs.has_bin == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
           name: voise-windows-x64-${{ github.sha }}
           path: |
-            target/release/voise.exe
-            target/release/voise-bench.exe
-          if-no-files-found: warn
+            target/${{ steps.profile.outputs.dir }}/voise.exe
+            target/${{ steps.profile.outputs.dir }}/voise-bench.exe
+          if-no-files-found: error
           retention-days: 14
+
+  windows-test:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+
+      - name: Run unit tests
+        run: cargo test --workspace
 
   linux-arch:
     runs-on: ubuntu-latest
@@ -93,18 +117,15 @@ jobs:
       - name: Restore Cargo cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Check workspace
-        run: cargo check --workspace --all-targets
-
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run unit tests
         run: cargo test --workspace
 
-      - name: Build release binary (Linux)
+      - name: Build Linux binary
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: cargo build --release --bin voise
+        run: cargo build --profile fast --bin voise
 
       - name: Upload Linux artifact
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -112,7 +133,7 @@ jobs:
         with:
           name: voise-linux-x86_64-${{ github.sha }}
           path: |
-            target/release/voise
+            target/fast/voise
             packaging/linux/voise.desktop
             docs/mockups/voise-logo.svg
           if-no-files-found: warn
