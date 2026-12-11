@@ -9,7 +9,7 @@ const DENORMAL_GUARD: f32 = 1e-24;
 
 const AIR_SHELF_HZ: f32 = 9000.0;
 const AIR_SHELF_SLOPE: f32 = 0.707;
-const AIR_SHELF_GAIN_DB: f32 = 3.0;
+const AIR_SHELF_GAIN_DB: f32 = 9.0;
 
 const TARGET_RMS_DB: f32 = -13.0;
 const MAX_GAIN_DB: f32 = 12.0;
@@ -20,7 +20,7 @@ const GAIN_ATTACK_MS: f32 = 10.0;
 const GAIN_RISE_MS: f32 = 350.0;
 const PAUSE_DECAY_MS: f32 = 600.0;
 
-const SPEECH_PROB_THRESHOLD: f32 = 0.6;
+const SPEECH_PROB_THRESHOLD: f32 = 0.2;
 const SPEECH_HOLD_MS: f32 = 150.0;
 const VAD_DECAY_MS: f32 = 400.0;
 const FAST_RELEASE_MS: f32 = 5.0;
@@ -29,15 +29,15 @@ const TRANSIENT_BLOCK_MS: f32 = 10.0;
 
 const EXPANDER_FLOOR_DB: f32 = -18.0;
 const EXPANDER_ATTACK_MS: f32 = 2.0;
-const EXPANDER_HOLD_MS: f32 = 120.0;
-const EXPANDER_RELEASE_MS: f32 = 150.0;
-const EXPANDER_OPEN_PROB: f32 = 0.4;
-const EXPANDER_START_PROB: f32 = 0.1;
+const EXPANDER_HOLD_MS: f32 = 30.0;
+const EXPANDER_RELEASE_MS: f32 = 40.0;
+const EXPANDER_OPEN_PROB: f32 = 0.9;
+const EXPANDER_START_PROB: f32 = 0.48;
 
 const COMP_THRESHOLD_DB: f32 = -17.0;
 const COMP_RATIO: f32 = 2.5;
 const COMP_KNEE_DB: f32 = 6.0;
-const COMP_ATTACK_MS: f32 = 5.0;
+const COMP_ATTACK_MS: f32 = 24.6;
 const COMP_RELEASE_MS: f32 = 120.0;
 const COMP_POWER_FLOOR: f32 = 1e-12;
 
@@ -715,14 +715,14 @@ mod tests {
     fn air_gain_db(hz: f32) -> f32 {
         let mut air = Biquad::default();
         air.set_high_shelf(AIR_SHELF_HZ, AIR_SHELF_SLOPE, AIR_SHELF_GAIN_DB);
-        let input = sine(-20.0, hz, SECOND);
+        let input = sine(-30.0, hz, SECOND);
         let output: Vec<f32> = input.iter().map(|&x| air.process_sample(x)).collect();
         rms_db(tail(&output)) - rms_db(tail(&input))
     }
 
     #[test]
     fn air_shelf_lifts_highs_and_leaves_midrange_alone() {
-        let high = air_gain_db(14_000.0);
+        let high = air_gain_db(20_000.0);
         assert!((high - AIR_SHELF_GAIN_DB).abs() < 0.5, "high {high}");
         let mid = air_gain_db(1000.0);
         assert!(mid.abs() < 0.2, "mid {mid}");
@@ -731,9 +731,9 @@ mod tests {
     #[test]
     fn loud_peak_with_boosted_mid_stays_under_limiter_ceiling() {
         use crate::eq::VocalEq;
-        use voise_core::EqParams;
+        use voise_core::{EqParams, PresetId};
 
-        let mut eq = VocalEq::new(EqParams::clean_mic());
+        let mut eq = VocalEq::with_preset(EqParams::clean_mic(), PresetId::CleanMic);
         let mut dynamics = VoiceDynamics::default();
         let limiter = SoftLimiter::default();
         let ceiling = db_to_linear(-0.5);
@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn default_tuning_equals_the_original_constants() {
+    fn default_tuning_equals_the_measured_voicemod_match() {
         let t = DynamicsTuning::default();
         assert_eq!(t.level_target_db, -13.0);
         assert_eq!(t.max_gain_db, 12.0);
@@ -932,18 +932,18 @@ mod tests {
         assert_eq!(t.gain_rise_ms, 350.0);
         assert_eq!(t.pause_decay_ms, 600.0);
         assert_eq!(t.vad_decay_ms, 400.0);
-        assert_eq!(t.gain_rise_prob, 0.6);
+        assert_eq!(t.gain_rise_prob, 0.2);
         assert_eq!(t.comp_threshold_db, -17.0);
         assert_eq!(t.comp_ratio, 2.5);
-        assert_eq!(t.comp_attack_ms, 5.0);
+        assert_eq!(t.comp_attack_ms, 24.6);
         assert_eq!(t.comp_release_ms, 120.0);
         assert_eq!(t.expander_floor_db, -18.0);
-        assert_eq!(t.expander_start_prob, 0.1);
-        assert_eq!(t.expander_open_prob, 0.4);
+        assert_eq!(t.expander_start_prob, 0.48);
+        assert_eq!(t.expander_open_prob, 0.9);
         assert_eq!(t.expander_attack_ms, 2.0);
-        assert_eq!(t.expander_hold_ms, 120.0);
-        assert_eq!(t.expander_release_ms, 150.0);
-        assert_eq!(t.air_gain_db, 3.0);
+        assert_eq!(t.expander_hold_ms, 30.0);
+        assert_eq!(t.expander_release_ms, 40.0);
+        assert_eq!(t.air_gain_db, 9.0);
         assert_eq!(t.air_freq_hz, 9000.0);
         assert_eq!(t.sanitized(), t);
     }
