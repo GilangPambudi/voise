@@ -23,12 +23,17 @@ const POWER_FLOOR: f64 = 1e-10;
 const GATE_CAP_MS: f64 = 1375.0;
 const SCORE_TERM_CAP: f64 = 16.0;
 
-pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (5 ms), gate release 1 (50 ms), gate chatter 1 (2 transitions/s); sweep bands not scored (Voicemod removes pure tones) and latency not scored";
+pub const SCORE_DESCRIPTION: &str = "score = sum(w * min((d / scale)^2, 16)) / sum(w) over metrics with w > 0, d = Voise - Voicemod; lower is better. Weights (scale): speech RMS 3 (1.5 dB), speech peak 1 (2 dB), speech bands 1.5 each (2 dB), level steps gain 2 each (2 dB), noise-only level 1.5 each (3 dB), noise band reduction 0.4 each (4 dB), speech-in-noise level 1.5 each (2 dB), clicks mean change 2 (3 dB), clicks max change 1 (4 dB), gate open 1 (5 ms), gate release 1 (50 ms), gate chatter 1 (2 transitions/s), onset ramp 2 each (1.5 dB); sweep bands not scored (Voicemod removes pure tones) and latency not scored";
 const SYNC_MIN_CONFIDENCE: f64 = 0.2;
 const SYNC_CHECK_TOLERANCE_MS: f64 = 2.0;
 const SYNC_CHECK_SEARCH: usize = 480;
 const CHATTER_MAX_FRAMES: usize = 12;
 const CHATTER_DROP_DB: f64 = 20.0;
+const ONSET_BELOW_DB: f64 = 15.0;
+const ONSET_QUIET_FRAMES: usize = 25;
+const ONSET_MIN_PHRASE_FRAMES: usize = 100;
+const ONSET_WINDOWS: [(usize, usize); 3] = [(0, 2400), (2400, 7200), (7200, 19_200)];
+const ONSET_STEADY: (usize, usize) = (19_200, 48_000);
 
 #[derive(Debug, Clone)]
 pub struct Metric {
@@ -345,6 +350,85 @@ fn chatter_rate(x: &[f32], layout: &Layout) -> Option<f64> {
     Some(events as f64 / (frames_total as f64 * FRAME as f64 / f64::from(RATE)))
 }
 
+fn onset_positions(x: &[f32], sec: &Section) -> Vec<usize> {
+    let end = sec.end.min(x.len());
+    let mut dbs = Vec::new();
+    let mut s = sec.start;
+    while s + FRAME <= end {
+        dbs.push(frame_db(x, s));
+        s += FRAME;
+    }
+    let n = dbs.len();
+    if n < ONSET_MIN_PHRASE_FRAMES {
+        return Vec::new();
+    }
+    let thr = percentile(&dbs, 0.95) - ONSET_BELOW_DB;
+    let mut positions = Vec::new();
+    let mut quiet_run = 0usize;
+    for (i, &db) in dbs.iter().enumerate() {
+        if db < thr {
+            quiet_run += 1;
+            continue;
+        }
+        if quiet_run >= ONSET_QUIET_FRAMES {
+            let mut phrase_end = n;
+            let mut run = 0usize;
+            for (k, &d) in dbs.iter().enumerate().skip(i + 1) {
+                if d < thr {
+                    run += 1;
+                    if run >= ONSET_QUIET_FRAMES {
+                        phrase_end = k + 1 - run;
+                        break;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if phrase_end - i >= ONSET_MIN_PHRASE_FRAMES {
+                positions.push(sec.start + i * FRAME);
+            }
+        }
+        quiet_run = 0;
+    }
+    positions
+}
+
+fn onset_ramp(input: &[f32], out: &[f32], layout: &Layout) -> Option<(usize, [f64; 3])> {
+    let mut positions = Vec::new();
+    for sec in &layout.sections {
+        if sec.name.starts_with("speech")
+            || sec.name.starts_with("step_")
+            || sec.name.starts_with("clicks_speech")
+        {
+            positions.extend(onset_positions(input, sec));
+        }
+    }
+    if positions.is_empty() {
+        return None;
+    }
+    let ratio = |p: usize, (a, b): (usize, usize)| {
+        rms_db_range(out, p + a, p + b) - rms_db_range(input, p + a, p + b)
+    };
+    let mut sums = [0.0_f64; 3];
+    let mut used = 0usize;
+    for &p in &positions {
+        let steady = ratio(p, ONSET_STEADY);
+        let rel: Vec<f64> = ONSET_WINDOWS.iter().map(|&w| ratio(p, w) - steady).collect();
+        if rel.iter().all(|v| v.is_finite()) {
+            for (s, v) in sums.iter_mut().zip(rel.iter()) {
+                *s += v;
+            }
+            used += 1;
+        }
+    }
+    let mean = if used > 0 {
+        sums.map(|s| s / used as f64)
+    } else {
+        [f64::NAN; 3]
+    };
+    Some((positions.len(), mean))
+}
+
 fn third_octave_centers() -> Vec<f64> {
     (-13..=12)
         .map(|k| 1000.0 * 2.0_f64.powf(f64::from(k) / 3.0))
@@ -542,6 +626,16 @@ pub fn measure(input: &[f32], layout: &Layout, out: &[f32]) -> Vec<Metric> {
 
     if let Some(rate) = chatter_rate(out, layout) {
         m.add("gate", "gate_chatter", "per s", rate, 1.0, 2.0);
+    }
+
+    if let Some((count, ramp)) = onset_ramp(input, out, layout) {
+        for (key, value) in ["onset_0_50", "onset_50_150", "onset_150_400"]
+            .into_iter()
+            .zip(ramp)
+        {
+            m.add("onset", key, "dB", value, 2.0, 1.5);
+        }
+        m.add("onset", "onset_count", "count", count as f64, 0.0, 1.0);
     }
 
     if let Some(sec) = layout.get("sweep") {
@@ -802,6 +896,7 @@ fn group_title(group: &str) -> &'static str {
         "noise" => "Speech plus fan noise",
         "clicks" => "Clicks (peak change versus input)",
         "gate" => "Gate timing (5 bursts averaged) and chatter (open/close transitions per second in speech sections)",
+        "onset" => "Phrase onset ramp (output-to-input level after each onset minus the 400-1000 ms level, dB; negative = fade-in)",
         "sweep" => "Sine sweep magnitude response (1/3 octave), not scored: Voicemod removes pure tones",
         _ => "Other",
     }
@@ -1085,6 +1180,51 @@ mod tests {
             }],
         };
         assert_eq!(chatter_rate(&paused, &layout).expect("rate"), 0.0);
+    }
+
+    fn phrases_signal() -> (Vec<f32>, Layout) {
+        let mut rng = crate::generate::Rng::new(77);
+        let mut x = vec![0.0_f32; 24_000];
+        for _ in 0..3 {
+            x.extend((0..72_000).map(|_| 0.1 * rng.uniform()));
+            x.extend(std::iter::repeat_n(0.0_f32, 24_000));
+        }
+        let layout = Layout {
+            sections: vec![Section {
+                name: "speech".to_string(),
+                start: 0,
+                end: x.len(),
+            }],
+        };
+        (x, layout)
+    }
+
+    #[test]
+    fn onset_ramp_of_identical_output_is_zero() {
+        let (x, layout) = phrases_signal();
+        let (count, ramp) = onset_ramp(&x, &x, &layout).expect("onsets");
+        assert_eq!(count, 3);
+        for v in ramp {
+            assert!(v.abs() < 1e-6, "ramp {v}");
+        }
+    }
+
+    #[test]
+    fn onset_ramp_detects_a_fade_in_after_each_pause() {
+        let (x, layout) = phrases_signal();
+        let mut out = x.clone();
+        for p in 0..3 {
+            let start = 24_000 + p * 96_000;
+            for j in 0..72_000usize {
+                let t = (j as f32 / 14_400.0).min(1.0);
+                let gain = 10.0_f32.powf(-12.0 * (1.0 - t) / 20.0);
+                out[start + j] *= gain;
+            }
+        }
+        let (count, ramp) = onset_ramp(&x, &out, &layout).expect("onsets");
+        assert_eq!(count, 3);
+        assert!(ramp[0] < -6.0, "0-50 ms {}", ramp[0]);
+        assert!(ramp[2] > -2.0, "150-400 ms {}", ramp[2]);
     }
 
     #[test]
