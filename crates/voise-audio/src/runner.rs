@@ -689,6 +689,7 @@ mod platform_runner {
                         let mut flap: u32 = 0;
                         let mut busy_since = Instant::now();
                         let mut monitor_resolvable = false;
+                        let mut voice_monitor_blocked = false;
                         let mut last_reconnect_attempt = Instant::now() - Duration::from_secs(5);
                         let mut last_audio = Instant::now();
                         let mut last_tick = Instant::now();
@@ -755,7 +756,9 @@ mod platform_runner {
                                                 monitor_render = None;
                                             }
                                         }
-                                        pipeline.apply_command(&cmd);
+                                        pipeline.apply_command(&EngineCommand::SetHearMyself(
+                                            enabled && !voice_monitor_blocked,
+                                        ));
                                         record_command(&mut persist.replay, &cmd);
                                     }
                                     EngineCommand::SetDenoiserEngine(engine) => {
@@ -1020,6 +1023,21 @@ mod platform_runner {
                                     .resolve_monitor(persist.config.monitor_device_id.as_deref())
                                     .map(|d| d.id.clone());
                                 monitor_resolvable = resolved_mon.is_some();
+                                let blocked = resolved_mon
+                                    .as_deref()
+                                    .and_then(|id| inventory.find_render(id))
+                                    .is_some_and(|d| {
+                                        !DeviceInventory::voice_monitor_allowed(
+                                            &d.name,
+                                            persist.config.monitor_device_id.is_some(),
+                                        )
+                                    });
+                                if blocked != voice_monitor_blocked {
+                                    voice_monitor_blocked = blocked;
+                                    pipeline.apply_command(&EngineCommand::SetHearMyself(
+                                        persist.hear_myself && !blocked,
+                                    ));
+                                }
 
                                 let new_status = if is_loopback_blocked(
                                     &inventory,

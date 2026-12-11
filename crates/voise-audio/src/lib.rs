@@ -1,3 +1,4 @@
+mod clip_budget;
 pub mod cues;
 pub mod diagnostic;
 pub mod error;
@@ -21,3 +22,4 @@ pub mod stub {}
 
 pub use error::AudioError;
 pub use runner::AudioEngineHandle;
+pub use sounds::set_trim_hook;

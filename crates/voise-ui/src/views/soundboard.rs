@@ -1,3 +1,4 @@
+use crate::file_picker;
 use crate::icons::{draw_dots, draw_plus, draw_stop, draw_waveform};
 use crate::state::UiState;
 use crate::theme::{ThemeTokens, font_medium, font_regular, font_semibold};
@@ -15,8 +16,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::thread;
 use voise_core::soundboard::{
-    DEFAULT_SOUND_VOLUME, IMAGE_EXTENSIONS, MAX_SOUNDS, SOUND_EXTENSIONS, import_file,
-    is_supported_image, is_supported_sound, next_sound_id, sound_name_from_path,
+    DEFAULT_SOUND_VOLUME, MAX_SOUNDS, import_file, is_supported_image, is_supported_sound,
+    next_sound_id, sound_name_from_path,
 };
 use voise_core::{EngineCommand, PlayMode, SoundEntry, VoiseConfig};
 
@@ -29,6 +30,8 @@ const CHIP_H: f32 = 28.0;
 const TILE_H: f32 = TILE_PAD + ART_H + 6.0 + NAME_H + 6.0 + CHIP_H + TILE_PAD;
 const MENU_W: f32 = 220.0;
 const THUMB_MAX: u32 = 320;
+const MAX_IMAGE_SIDE: u32 = 4096;
+const MAX_IMAGE_ALLOC: u64 = 96 * 1024 * 1024;
 
 struct ImportedSound {
     file: String,
@@ -113,43 +116,43 @@ fn texture_of<'a>(thumbs: &'a HashMap<String, Thumb>, file: &str) -> Option<&'a 
     }
 }
 
+fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC);
+    limits
+}
+
+fn image_reader(path: &Path) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+    let mut reader = image::ImageReader::open(path)
+        .and_then(image::ImageReader::with_guessed_format)
+        .map_err(|err| err.to_string())?;
+    reader.limits(image_limits());
+    Ok(reader)
+}
+
+fn check_image_size(path: &Path) -> Result<(), String> {
+    let (width, height) = image_reader(path)?
+        .into_dimensions()
+        .map_err(|err| err.to_string())?;
+    if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
+        return Err(format!(
+            "image is {width}x{height}, the limit is {MAX_IMAGE_SIDE}x{MAX_IMAGE_SIDE}"
+        ));
+    }
+    Ok(())
+}
+
 fn load_thumbnail(path: &Path) -> Option<egui::ColorImage> {
-    let decoded = image::open(path).ok()?;
+    let decoded = image_reader(path).ok()?.decode().ok()?;
     let small = decoded.thumbnail(THUMB_MAX, THUMB_MAX).to_rgba8();
+    drop(decoded);
     let size = [small.width() as usize, small.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(
         size,
         small.as_raw(),
     ))
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-fn pick_sound_paths() -> Vec<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title("Add sounds")
-        .add_filter("Audio", &SOUND_EXTENSIONS)
-        .pick_files()
-        .unwrap_or_default()
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn pick_sound_paths() -> Vec<PathBuf> {
-    let _ = SOUND_EXTENSIONS;
-    Vec::new()
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-fn pick_image_path() -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title("Choose an image")
-        .add_filter("Image", &IMAGE_EXTENSIONS)
-        .pick_file()
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn pick_image_path() -> Option<PathBuf> {
-    let _ = IMAGE_EXTENSIONS;
-    None
 }
 
 fn display_file_name(path: &Path) -> String {
@@ -171,7 +174,7 @@ fn spawn_sound_picker(state: &mut UiState, ctx: &Context) {
         .spawn(move || {
             let mut imported = Vec::new();
             let mut failures = Vec::new();
-            for path in pick_sound_paths() {
+            for path in file_picker::pick_sounds() {
                 if !is_supported_sound(&path) {
                     failures.push(format!(
                         "{}: unsupported file type",
@@ -208,12 +211,13 @@ fn spawn_image_picker(state: &mut UiState, ctx: &Context, sound_id: String) {
     let spawned = thread::Builder::new()
         .name("voise-image-picker".to_owned())
         .spawn(move || {
-            let result = match pick_image_path() {
+            let result = match file_picker::pick_image() {
                 None => Err(String::new()),
                 Some(path) if !is_supported_image(&path) => {
                     Err(format!("{}: unsupported image type", display_file_name(&path)))
                 }
-                Some(path) => import_file(&path, &dir)
+                Some(path) => check_image_size(&path)
+                    .and_then(|()| import_file(&path, &dir).map_err(|err| err.to_string()))
                     .map_err(|err| format!("{}: {err}", display_file_name(&path))),
             };
             let _ = tx.send(Message::ImageImported {
@@ -254,7 +258,7 @@ fn poll_messages(ctx: &Context, state: &mut UiState) {
                         name: sound.name,
                         file: sound.file,
                         image: None,
-                        play_mode: PlayMode::Overlap,
+                        play_mode: PlayMode::Toggle,
                         volume: DEFAULT_SOUND_VOLUME,
                     });
                     new_ids.push(id);
@@ -734,7 +738,7 @@ fn accent_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str, enabled: bool) 
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font_semibold(13.0), tokens.accent_fg);
-    let width = galley.size().x + 24.0 + 22.0;
+    let width = galley.size().x + 28.0 + 16.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     let radius = CornerRadius::same(17);
     let hovered = enabled && resp.hovered();
@@ -749,12 +753,12 @@ fn accent_button(ui: &mut Ui, tokens: &ThemeTokens, label: &str, enabled: bool) 
     };
     ui.painter().rect_filled(rect, radius, fill);
     let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + 20.0, rect.center().y),
+        pos2(rect.left() + 18.0, rect.center().y),
         vec2(14.0, 14.0),
     );
     draw_plus(ui.painter(), icon_rect, tokens.accent_fg, 2.0);
     ui.painter().text(
-        pos2(rect.left() + 34.0, rect.center().y),
+        pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         font_semibold(13.0),
@@ -768,7 +772,7 @@ fn stop_all_button(ui: &mut Ui, tokens: &ThemeTokens) -> bool {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font_medium(13.0), tokens.fg);
-    let width = galley.size().x + 24.0 + 22.0;
+    let width = galley.size().x + 28.0 + 16.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     let radius = CornerRadius::same(17);
     if resp.hovered() {
@@ -784,12 +788,12 @@ fn stop_all_button(ui: &mut Ui, tokens: &ThemeTokens) -> bool {
         .rect_stroke(rect, radius, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
     draw_stop(
         ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(15.0, 15.0)),
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(15.0, 15.0)),
         tokens.fg,
         1.7,
     );
     ui.painter().text(
-        pos2(rect.left() + 34.0, rect.center().y),
+        pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         font_medium(13.0),

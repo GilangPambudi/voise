@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod anim;
+pub mod file_picker;
 pub mod icons;
 pub mod state;
 pub mod theme;

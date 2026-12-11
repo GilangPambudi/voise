@@ -809,7 +809,20 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
         .expect("spawn coordinator thread")
 }
 
+fn pick_files_mode() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let pos = args
+        .iter()
+        .position(|a| a == voise_ui::file_picker::PICK_FILES_FLAG)?;
+    let kind = args.get(pos + 1).map_or("", String::as_str);
+    Some(voise_ui::file_picker::run_picker_process(kind))
+}
+
 fn main() -> eframe::Result {
+    if let Some(code) = pick_files_mode() {
+        std::process::exit(code);
+    }
+
     if let Some(code) = rename_endpoint_elevated_mode() {
         std::process::exit(code);
     }
@@ -847,6 +860,8 @@ fn main() -> eframe::Result {
     let (hotkey_tx, hotkey_rx) = crossbeam_channel::bounded::<HotkeyEvent>(64);
     let (host_sync_tx, host_sync_rx) = crossbeam_channel::bounded::<HostUiSync>(64);
     let (shutdown_tx, shutdown_rx) = crossbeam_channel::bounded::<()>(1);
+
+    voise_audio::set_trim_hook(memory::trim_allocator);
 
     let audio = match AudioEngineHandle::start(
         initial_config.clone(),

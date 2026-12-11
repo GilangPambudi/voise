@@ -23,14 +23,14 @@ const RESERVED_NAMES: [&str; 22] = [
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayMode {
-    #[default]
     Overlap,
     StopOthers,
+    #[default]
     Toggle,
 }
 
 impl PlayMode {
-    pub const ALL: [PlayMode; 3] = [Self::Overlap, Self::StopOthers, Self::Toggle];
+    pub const ALL: [PlayMode; 3] = [Self::Toggle, Self::Overlap, Self::StopOthers];
 
     pub fn display_label(self) -> &'static str {
         match self {
@@ -59,7 +59,7 @@ impl Default for SoundEntry {
             name: String::new(),
             file: String::new(),
             image: None,
-            play_mode: PlayMode::Overlap,
+            play_mode: PlayMode::Toggle,
             volume: DEFAULT_SOUND_VOLUME,
         }
     }

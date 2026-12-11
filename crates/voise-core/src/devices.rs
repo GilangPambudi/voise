@@ -150,12 +150,27 @@ impl DeviceInventory {
         lower.contains("speaker") && !lower.contains("headphone")
     }
 
+    pub fn is_headphone_like_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        lower.contains("headphone") || lower.contains("headset")
+    }
+
+    pub fn voice_monitor_allowed(device_name: &str, explicitly_chosen: bool) -> bool {
+        explicitly_chosen || !Self::is_builtin_speaker_name(device_name)
+    }
+
     pub fn default_monitor_render(&self) -> Option<&AudioDeviceInfo> {
-        self.render.iter().find(|d| {
-            d.is_default
-                && !Self::is_virtual_cable_render_name(&d.name)
-                && !Self::is_builtin_speaker_name(&d.name)
-        })
+        let is_real = |d: &&AudioDeviceInfo| !Self::is_virtual_cable_render_name(&d.name);
+        self.render
+            .iter()
+            .find(|d| d.is_default && is_real(d))
+            .or_else(|| {
+                self.render
+                    .iter()
+                    .filter(is_real)
+                    .find(|d| Self::is_headphone_like_name(&d.name))
+            })
+            .or_else(|| self.render.iter().find(is_real))
     }
 
     pub fn resolve_monitor(&self, configured_id: Option<&str>) -> Option<&AudioDeviceInfo> {
@@ -432,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn monitor_default_never_falls_back_to_speakers() {
+    fn monitor_default_follows_default_device_including_speakers() {
         let inv = DeviceInventory {
             capture: vec![],
             render: vec![
@@ -440,14 +455,89 @@ mod tests {
                 render_dev("hp", "Headphones (USB)", false),
             ],
         };
-        assert!(inv.default_monitor_render().is_none());
-        assert!(inv.resolve_monitor(None).is_none());
+        assert_eq!(
+            inv.default_monitor_render().map(|d| d.id.as_str()),
+            Some("spk")
+        );
+        assert_eq!(inv.resolve_monitor(None).map(|d| d.id.as_str()), Some("spk"));
+
+        let speakers_only = DeviceInventory {
+            capture: vec![],
+            render: vec![render_dev("spk", "Speakers (Realtek(R) Audio)", true)],
+        };
+        assert_eq!(
+            speakers_only.default_monitor_render().map(|d| d.id.as_str()),
+            Some("spk")
+        );
+    }
+
+    #[test]
+    fn monitor_default_on_cable_picks_real_device_preferring_headphones() {
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render_dev("cable", "CABLE Input (VB-Audio Virtual Cable)", true),
+                render_dev("spk", "Speakers (Realtek(R) Audio)", false),
+                render_dev("hp", "Headset (WH-1000XM4)", false),
+            ],
+        };
+        assert_eq!(
+            inv.default_monitor_render().map(|d| d.id.as_str()),
+            Some("hp")
+        );
+
+        let no_headphones = DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render_dev("cable", "CABLE Input (VB-Audio Virtual Cable)", true),
+                render_dev("spk", "Speakers (Realtek(R) Audio)", false),
+                render_dev("hdmi", "LG HDR (NVIDIA High Definition Audio)", false),
+            ],
+        };
+        assert_eq!(
+            no_headphones.default_monitor_render().map(|d| d.id.as_str()),
+            Some("spk")
+        );
 
         let no_default = DeviceInventory {
             capture: vec![],
             render: vec![render_dev("hp", "Headphones (USB)", false)],
         };
-        assert!(no_default.default_monitor_render().is_none());
+        assert_eq!(
+            no_default.default_monitor_render().map(|d| d.id.as_str()),
+            Some("hp")
+        );
+    }
+
+    #[test]
+    fn monitor_default_is_none_when_only_cables_exist() {
+        let inv = DeviceInventory {
+            capture: vec![],
+            render: vec![
+                render_dev("c2", "CABLE Input (VB-Audio Virtual Cable)", true),
+                render_dev("c16", "CABLE In 16 Ch (VB-Audio Virtual Cable)", false),
+            ],
+        };
+        assert!(inv.default_monitor_render().is_none());
+        assert!(inv.resolve_monitor(None).is_none());
+        assert!(DeviceInventory::default().default_monitor_render().is_none());
+    }
+
+    #[test]
+    fn voice_monitor_decision_blocks_only_auto_speakers() {
+        assert!(!DeviceInventory::voice_monitor_allowed(
+            "Speakers (Realtek(R) Audio)",
+            false
+        ));
+        assert!(DeviceInventory::voice_monitor_allowed(
+            "Speakers (Realtek(R) Audio)",
+            true
+        ));
+        assert!(DeviceInventory::voice_monitor_allowed(
+            "Headphones (Realtek(R) Audio)",
+            false
+        ));
+        assert!(DeviceInventory::voice_monitor_allowed("Headset (WH-1000XM4)", false));
     }
 
     #[test]

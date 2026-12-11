@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder, DecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -19,8 +19,28 @@ use voise_core::{
 };
 use voise_dsp::{InputResampler, SoundMixer, TriggerOutcome};
 
+use crate::clip_budget::{ClipUse, pick_evictions};
+
 const JOB_QUEUE: usize = 256;
 const RESULT_QUEUE: usize = 64;
+const CLIP_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+const PRESIZE_PADDING_SAMPLES: usize = 4096;
+
+static TRIM_HOOK: OnceLock<fn()> = OnceLock::new();
+
+pub fn set_trim_hook(hook: fn()) {
+    let _ = TRIM_HOOK.set(hook);
+}
+
+fn trim_memory() {
+    if let Some(hook) = TRIM_HOOK.get() {
+        hook();
+    }
+}
+
+fn f32_to_i16(sample: f32) -> i16 {
+    (sample * 32768.0).round().clamp(-32768.0, 32767.0) as i16
+}
 
 #[derive(Debug, Error)]
 pub enum SoundError {
@@ -34,18 +54,43 @@ pub enum SoundError {
     TooLong(u32),
 }
 
-pub fn decode_file(path: &Path) -> Result<Arc<[f32]>, SoundError> {
-    let file = File::open(path).map_err(|err| SoundError::Open(err.to_string()))?;
-    let extension = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().into_owned());
-    decode_source(Box::new(file), extension.as_deref())
+struct OpenedStream {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn Decoder>,
+    track_id: u32,
+    n_frames: Option<u64>,
+    sample_rate: Option<u32>,
 }
 
-pub fn decode_source(
+impl OpenedStream {
+    fn too_long(&self) -> bool {
+        match (self.n_frames, self.sample_rate) {
+            (Some(frames), Some(rate)) if rate > 0 => {
+                frames > u64::from(rate) * u64::from(MAX_SOUND_SECONDS)
+            }
+            _ => false,
+        }
+    }
+
+    fn estimated_output_samples(&self, max_samples: usize) -> usize {
+        match (self.n_frames, self.sample_rate) {
+            (Some(frames), Some(rate)) if rate > 0 => {
+                let scaled = u128::from(frames) * u128::from(INTERNAL_SAMPLE_RATE)
+                    / u128::from(rate);
+                usize::try_from(scaled)
+                    .unwrap_or(max_samples)
+                    .saturating_add(PRESIZE_PADDING_SAMPLES)
+                    .min(max_samples + PRESIZE_PADDING_SAMPLES)
+            }
+            _ => 0,
+        }
+    }
+}
+
+fn open_stream(
     source: Box<dyn MediaSource>,
     extension: Option<&str>,
-) -> Result<Arc<[f32]>, SoundError> {
+) -> Result<OpenedStream, SoundError> {
     let stream = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = extension {
@@ -59,7 +104,7 @@ pub fn decode_source(
             &MetadataOptions::default(),
         )
         .map_err(|err| SoundError::Format(err.to_string()))?;
-    let mut format = probed.format;
+    let format = probed.format;
 
     let track = format
         .tracks()
@@ -67,12 +112,62 @@ pub fn decode_source(
         .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| SoundError::Format("no audio track".to_owned()))?;
     let track_id = track.id;
-    let mut decoder = symphonia::default::get_codecs()
+    let n_frames = track.codec_params.n_frames;
+    let sample_rate = track.codec_params.sample_rate;
+    let decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|err| SoundError::Format(err.to_string()))?;
 
+    Ok(OpenedStream {
+        format,
+        decoder,
+        track_id,
+        n_frames,
+        sample_rate,
+    })
+}
+
+fn open_file(path: &Path) -> Result<OpenedStream, SoundError> {
+    let file = File::open(path).map_err(|err| SoundError::Open(err.to_string()))?;
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned());
+    open_stream(Box::new(file), extension.as_deref())
+}
+
+pub fn probe_file(path: &Path) -> Result<(), SoundError> {
+    let opened = open_file(path)?;
+    if opened.too_long() {
+        return Err(SoundError::TooLong(MAX_SOUND_SECONDS));
+    }
+    Ok(())
+}
+
+pub fn decode_file(path: &Path) -> Result<Arc<[i16]>, SoundError> {
+    let file = File::open(path).map_err(|err| SoundError::Open(err.to_string()))?;
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned());
+    decode_source(Box::new(file), extension.as_deref())
+}
+
+pub fn decode_source(
+    source: Box<dyn MediaSource>,
+    extension: Option<&str>,
+) -> Result<Arc<[i16]>, SoundError> {
+    let opened = open_stream(source, extension)?;
+    if opened.too_long() {
+        return Err(SoundError::TooLong(MAX_SOUND_SECONDS));
+    }
     let max_samples = MAX_SOUND_SECONDS as usize * INTERNAL_SAMPLE_RATE as usize;
-    let mut out: Vec<f32> = Vec::new();
+    let mut out: Vec<i16> = Vec::with_capacity(opened.estimated_output_samples(max_samples));
+    let OpenedStream {
+        mut format,
+        mut decoder,
+        track_id,
+        ..
+    } = opened;
+    let mut scratch: Vec<f32> = Vec::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut resampler: Option<(u32, InputResampler)> = None;
     let mut last_error: Option<String> = None;
@@ -131,7 +226,9 @@ pub fn decode_source(
         let Some((_, active)) = resampler.as_mut() else {
             continue;
         };
-        active.push_interleaved(buffer.samples(), channels, &mut out);
+        scratch.clear();
+        active.push_interleaved(buffer.samples(), channels, &mut scratch);
+        out.extend(scratch.iter().map(|&sample| f32_to_i16(sample)));
 
         if out.len() > max_samples {
             return Err(SoundError::TooLong(MAX_SOUND_SECONDS));
@@ -149,25 +246,42 @@ pub fn decode_source(
 
 enum Job {
     Load { id: String, path: String },
-    Drop(Arc<[f32]>),
+    Probe { id: String, path: String },
+    Drop(Arc<[i16]>),
 }
 
 struct LoadResult {
     id: String,
     path: String,
-    outcome: Result<Arc<[f32]>, String>,
+    outcome: Result<Arc<[i16]>, String>,
 }
 
-fn run_loader(jobs: Receiver<Job>, results: Sender<LoadResult>) {
+fn run_loader(jobs: Receiver<Job>, results: Sender<LoadResult>, events: Sender<EngineEvent>) {
     while let Ok(job) = jobs.recv() {
         match job {
             Job::Load { id, path } => {
                 let outcome = decode_file(Path::new(&path)).map_err(|err| err.to_string());
+                if jobs.is_empty() {
+                    trim_memory();
+                }
                 if results.send(LoadResult { id, path, outcome }).is_err() {
                     return;
                 }
             }
-            Job::Drop(data) => drop(data),
+            Job::Probe { id, path } => {
+                if let Err(err) = probe_file(Path::new(&path)) {
+                    let _ = events.try_send(EngineEvent::SoundError {
+                        id,
+                        message: err.to_string(),
+                    });
+                }
+            }
+            Job::Drop(data) => {
+                drop(data);
+                if jobs.is_empty() {
+                    trim_memory();
+                }
+            }
         }
     }
 }
@@ -177,9 +291,10 @@ struct Entry {
     path: String,
     mode: PlayMode,
     volume: f32,
-    data: Option<Arc<[f32]>>,
+    data: Option<Arc<[i16]>>,
     loading: bool,
     pending_play: bool,
+    last_used: u64,
 }
 
 pub struct SoundEngine {
@@ -188,21 +303,30 @@ pub struct SoundEngine {
     jobs: Sender<Job>,
     results: Receiver<LoadResult>,
     events: Sender<EngineEvent>,
+    clock: u64,
+    budget_bytes: usize,
 }
 
 impl SoundEngine {
     pub fn start(events: Sender<EngineEvent>) -> Self {
+        Self::start_with_budget(events, CLIP_BUDGET_BYTES)
+    }
+
+    fn start_with_budget(events: Sender<EngineEvent>, budget_bytes: usize) -> Self {
         let (jobs_tx, jobs_rx) = crossbeam_channel::bounded::<Job>(JOB_QUEUE);
         let (results_tx, results_rx) = crossbeam_channel::bounded::<LoadResult>(RESULT_QUEUE);
+        let loader_events = events.clone();
         let _ = thread::Builder::new()
             .name("voise-sound-loader".to_owned())
-            .spawn(move || run_loader(jobs_rx, results_tx));
+            .spawn(move || run_loader(jobs_rx, results_tx, loader_events));
         Self {
             mixer: SoundMixer::new(),
             entries: HashMap::new(),
             jobs: jobs_tx,
             results: results_rx,
             events,
+            clock: 0,
+            budget_bytes,
         }
     }
 
@@ -243,6 +367,7 @@ impl SoundEngine {
                     data: None,
                     loading: false,
                     pending_play: false,
+                    last_used: 0,
                 },
             );
         }
@@ -284,15 +409,22 @@ impl SoundEngine {
     }
 
     pub fn preload(&mut self, id: &str) {
-        if let Some(entry) = self.entries.get_mut(id)
-            && entry.data.is_none()
-        {
-            Self::request_load(&self.jobs, &self.events, id, entry);
+        let Some(entry) = self.entries.get(id) else {
+            return;
+        };
+        if entry.data.is_some() || entry.loading {
+            return;
         }
+        let _ = self.jobs.try_send(Job::Probe {
+            id: id.to_owned(),
+            path: entry.path.clone(),
+        });
     }
 
     pub fn play(&mut self, id: &str) -> Option<TriggerOutcome> {
         let entry = self.entries.get_mut(id)?;
+        self.clock += 1;
+        entry.last_used = self.clock;
         if let Some(data) = entry.data.as_ref() {
             return Some(
                 self.mixer
@@ -331,6 +463,7 @@ impl SoundEngine {
                             .trigger(entry.key, &data, entry.mode, entry.volume);
                     }
                     entry.data = Some(data);
+                    self.enforce_budget(&id);
                 }
                 Err(message) => {
                     entry.pending_play = false;
@@ -342,7 +475,29 @@ impl SoundEngine {
         }
     }
 
-    fn discard(jobs: &Sender<Job>, outcome: Result<Arc<[f32]>, String>) {
+    fn enforce_budget(&mut self, keep: &str) {
+        let clips: Vec<ClipUse<String>> = self
+            .entries
+            .iter()
+            .filter_map(|(id, entry)| {
+                entry.data.as_ref().map(|data| ClipUse {
+                    key: id.clone(),
+                    bytes: data.len() * size_of::<i16>(),
+                    last_used: entry.last_used,
+                    protected: id == keep || self.mixer.is_playing(entry.key),
+                })
+            })
+            .collect();
+        for id in pick_evictions(self.budget_bytes, &clips) {
+            if let Some(entry) = self.entries.get_mut(&id)
+                && let Some(data) = entry.data.take()
+            {
+                let _ = self.jobs.try_send(Job::Drop(data));
+            }
+        }
+    }
+
+    fn discard(jobs: &Sender<Job>, outcome: Result<Arc<[i16]>, String>) {
         if let Ok(data) = outcome {
             let _ = jobs.try_send(Job::Drop(data));
         }
@@ -404,8 +559,12 @@ mod tests {
         bytes
     }
 
-    fn decode_wav(bytes: Vec<u8>) -> Result<Arc<[f32]>, SoundError> {
+    fn decode_wav(bytes: Vec<u8>) -> Result<Arc<[i16]>, SoundError> {
         decode_source(Box::new(Cursor::new(bytes)), Some("wav"))
+    }
+
+    fn near(sample: i16, expected: i32, tolerance: i32) -> bool {
+        (i32::from(sample) - expected).abs() <= tolerance
     }
 
     #[test]
@@ -413,8 +572,34 @@ mod tests {
         let samples = vec![8192_i16; 4800];
         let decoded = decode_wav(wav_bytes(48_000, 1, &samples)).expect("decode");
         assert_eq!(decoded.len(), 4800);
-        assert!((decoded[0] - 0.25).abs() < 1e-4);
-        assert!((decoded[4799] - 0.25).abs() < 1e-4);
+        assert!(near(decoded[0], 8192, 2), "got {}", decoded[0]);
+        assert!(near(decoded[4799], 8192, 2), "got {}", decoded[4799]);
+    }
+
+    #[test]
+    fn f32_samples_convert_to_i16_with_rounding_and_clamping() {
+        assert_eq!(f32_to_i16(0.0), 0);
+        assert_eq!(f32_to_i16(0.25), 8192);
+        assert_eq!(f32_to_i16(-0.5), -16384);
+        assert_eq!(f32_to_i16(1.0), i16::MAX);
+        assert_eq!(f32_to_i16(-1.0), i16::MIN);
+        assert_eq!(f32_to_i16(5.0), i16::MAX);
+        assert_eq!(f32_to_i16(-5.0), i16::MIN);
+        assert_eq!(f32_to_i16(f32::NAN), 0);
+    }
+
+    #[test]
+    fn output_is_presized_from_the_known_frame_count() {
+        let samples = vec![100_i16; 22_050];
+        let opened = open_stream(
+            Box::new(Cursor::new(wav_bytes(22_050, 1, &samples))),
+            Some("wav"),
+        )
+        .expect("open");
+        let max_samples = MAX_SOUND_SECONDS as usize * INTERNAL_SAMPLE_RATE as usize;
+        let estimate = opened.estimated_output_samples(max_samples);
+        assert!(estimate >= 48_000, "estimate {estimate}");
+        assert!(estimate <= 48_000 + PRESIZE_PADDING_SAMPLES, "estimate {estimate}");
     }
 
     #[test]
@@ -428,7 +613,37 @@ mod tests {
         let decoded = decode_wav(wav_bytes(44_100, 2, &samples)).expect("decode");
         let length_error = (decoded.len() as i64 - 48_000).abs();
         assert!(length_error <= 32, "unexpected length {}", decoded.len());
-        assert!((decoded[24_000] - 0.25).abs() < 0.01, "got {}", decoded[24_000]);
+        assert!(near(decoded[24_000], 8192, 328), "got {}", decoded[24_000]);
+    }
+
+    #[test]
+    fn probe_accepts_valid_files_and_rejects_bad_ones_without_decoding() {
+        let dir = std::env::temp_dir().join(format!("voise_sound_probe_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        let good = dir.join("good.wav");
+        std::fs::write(&good, wav_bytes(48_000, 1, &vec![500_i16; 4800])).expect("write");
+        assert!(probe_file(&good).is_ok());
+
+        let long = dir.join("long.wav");
+        let long_samples = vec![0_i16; 8_000 * (MAX_SOUND_SECONDS as usize + 1)];
+        std::fs::write(&long, wav_bytes(8_000, 1, &long_samples)).expect("write");
+        assert!(matches!(
+            probe_file(&long),
+            Err(SoundError::TooLong(MAX_SOUND_SECONDS))
+        ));
+
+        let garbage = dir.join("garbage.mp3");
+        std::fs::write(&garbage, vec![7_u8; 4096]).expect("write");
+        assert!(matches!(probe_file(&garbage), Err(SoundError::Format(_))));
+
+        assert!(matches!(
+            probe_file(&dir.join("missing.wav")),
+            Err(SoundError::Open(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -532,12 +747,11 @@ mod tests {
         let (events_tx, _events_rx) = crossbeam_channel::bounded(8);
         let mut engine = SoundEngine::start(events_tx);
         engine.apply_defs(vec![def("a", &clip, PlayMode::Overlap, 100.0)]);
-        engine.preload("a");
         let telemetry = AtomicTelemetry::new();
         let key = sound_id_hash("a");
 
-        wait_until(&mut engine, |e| e.entries.get("a").is_some_and(|x| x.data.is_some()));
-        assert_eq!(engine.play("a"), Some(TriggerOutcome::Started));
+        assert!(engine.play("a").is_none());
+        wait_until(&mut engine, |e| e.is_playing("a"));
         engine.publish(&telemetry);
         assert!(telemetry.is_sound_playing(key));
 
@@ -548,6 +762,111 @@ mod tests {
         engine.publish(&telemetry);
         assert!(!telemetry.is_sound_playing(key));
         assert!(engine.is_idle());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preload_only_validates_and_never_decodes() {
+        let dir = std::env::temp_dir().join(format!("voise_sound_preload_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let good = dir.join("good.wav");
+        std::fs::write(&good, wav_bytes(48_000, 1, &vec![500_i16; 4800])).expect("write");
+        let bad = dir.join("bad.wav");
+        std::fs::write(&bad, b"not audio at all").expect("write");
+
+        let (events_tx, events_rx) = crossbeam_channel::bounded(8);
+        let mut engine = SoundEngine::start(events_tx);
+        engine.apply_defs(vec![
+            def("good", &good, PlayMode::Overlap, 100.0),
+            def("bad", &bad, PlayMode::Overlap, 100.0),
+        ]);
+        engine.preload("good");
+        engine.preload("bad");
+
+        wait_until(&mut engine, |_| !events_rx.is_empty());
+        let Ok(EngineEvent::SoundError { id, .. }) = events_rx.try_recv() else {
+            panic!("expected a sound error event");
+        };
+        assert_eq!(id, "bad");
+        assert!(engine.entries.values().all(|entry| entry.data.is_none()));
+        assert!(!engine.has_pending_play());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    type Fixture = (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf);
+
+    fn budget_fixture(name: &str, samples: usize) -> Fixture {
+        let dir =
+            std::env::temp_dir().join(format!("voise_sound_budget_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let a = dir.join("a.wav");
+        let b = dir.join("b.wav");
+        std::fs::write(&a, wav_bytes(48_000, 1, &vec![1000_i16; samples])).expect("write");
+        std::fs::write(&b, wav_bytes(48_000, 1, &vec![2000_i16; samples])).expect("write");
+        (dir, a, b)
+    }
+
+    fn has_data(engine: &SoundEngine, id: &str) -> bool {
+        engine.entries.get(id).is_some_and(|entry| entry.data.is_some())
+    }
+
+    #[test]
+    fn idle_clips_are_evicted_least_recently_played_first_and_decode_again_on_demand() {
+        let (dir, a, b) = budget_fixture("lru", 4800);
+        let (events_tx, _events_rx) = crossbeam_channel::bounded(8);
+        let mut engine = SoundEngine::start_with_budget(events_tx, 15_000);
+        engine.apply_defs(vec![
+            def("a", &a, PlayMode::Overlap, 100.0),
+            def("b", &b, PlayMode::Overlap, 100.0),
+        ]);
+        let mut frame = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+
+        assert!(engine.play("a").is_none());
+        wait_until(&mut engine, |e| e.is_playing("a"));
+        for _ in 0..10 {
+            engine.render(&mut frame);
+        }
+        assert!(engine.is_idle());
+        assert!(has_data(&engine, "a"));
+
+        assert!(engine.play("b").is_none());
+        wait_until(&mut engine, |e| e.is_playing("b"));
+        assert!(has_data(&engine, "b"));
+        assert!(!has_data(&engine, "a"));
+        for _ in 0..10 {
+            engine.render(&mut frame);
+        }
+
+        assert!(engine.play("a").is_none());
+        wait_until(&mut engine, |e| e.is_playing("a"));
+        assert!(has_data(&engine, "a"));
+        assert!(!has_data(&engine, "b"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playing_clips_are_never_evicted_even_over_budget() {
+        let (dir, a, b) = budget_fixture("playing", 48_000);
+        let (events_tx, _events_rx) = crossbeam_channel::bounded(8);
+        let mut engine = SoundEngine::start_with_budget(events_tx, 100_000);
+        engine.apply_defs(vec![
+            def("a", &a, PlayMode::Overlap, 100.0),
+            def("b", &b, PlayMode::Overlap, 100.0),
+        ]);
+
+        assert!(engine.play("a").is_none());
+        wait_until(&mut engine, |e| e.is_playing("a"));
+        assert!(engine.play("b").is_none());
+        wait_until(&mut engine, |e| e.is_playing("b"));
+
+        assert!(has_data(&engine, "a"));
+        assert!(has_data(&engine, "b"));
+        assert!(engine.is_playing("a"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

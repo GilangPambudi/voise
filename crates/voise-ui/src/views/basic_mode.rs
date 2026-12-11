@@ -206,7 +206,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                             .inventory
                             .default_monitor_render()
                             .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (Default headphones)".to_owned())
+                            .unwrap_or_else(|| "Auto (No output device)".to_owned())
                     });
 
                 let mut next_monitor = state.config.monitor_device_id.clone();
@@ -220,7 +220,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                             .inventory
                             .default_monitor_render()
                             .map(|d| format!("Auto ({})", d.name))
-                            .unwrap_or_else(|| "Auto (Default headphones)".to_owned());
+                            .unwrap_or_else(|| "Auto (No output device)".to_owned());
                         if ui
                             .selectable_value(&mut next_monitor, None, auto_label)
                             .clicked()

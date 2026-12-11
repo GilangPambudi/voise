@@ -1,9 +1,11 @@
 use std::sync::Arc;
 use voise_core::{INTERNAL_FRAME_SAMPLES, MAX_SOUND_VOICES, MixerGains, PlayMode};
 
+const I16_TO_F32: f32 = 1.0 / 32768.0;
+
 struct Voice {
     key: u64,
-    data: Arc<[f32]>,
+    data: Arc<[i16]>,
     position: usize,
     gain: f32,
     serial: u64,
@@ -39,7 +41,7 @@ impl SoundMixer {
     pub fn trigger(
         &mut self,
         key: u64,
-        data: &Arc<[f32]>,
+        data: &Arc<[i16]>,
         mode: PlayMode,
         volume_percent: f32,
     ) -> TriggerOutcome {
@@ -138,8 +140,9 @@ impl SoundMixer {
             let remaining = voice.data.len() - voice.position;
             let count = remaining.min(INTERNAL_FRAME_SAMPLES);
             let source = &voice.data[voice.position..voice.position + count];
+            let scale = voice.gain * I16_TO_F32;
             for (dst, &sample) in out.iter_mut().zip(source) {
-                *dst += sample * voice.gain;
+                *dst += f32::from(sample) * scale;
             }
             voice.position += count;
             if voice.position >= voice.data.len() {
@@ -155,8 +158,8 @@ impl SoundMixer {
 mod tests {
     use super::*;
 
-    fn clip(value: f32, len: usize) -> Arc<[f32]> {
-        vec![value; len].into()
+    fn clip(value: f32, len: usize) -> Arc<[i16]> {
+        vec![(value * 32768.0) as i16; len].into()
     }
 
     fn rendered(mixer: &mut SoundMixer) -> [f32; INTERNAL_FRAME_SAMPLES] {
@@ -200,11 +203,11 @@ mod tests {
     #[test]
     fn per_sound_volume_uses_the_mixer_curve() {
         let mut mixer = SoundMixer::new();
-        mixer.trigger(1, &clip(0.8, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 50.0);
+        mixer.trigger(1, &clip(0.75, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 50.0);
         let out = rendered(&mut mixer);
-        assert!((out[0] - 0.8 * 0.25).abs() < 1e-6);
+        assert!((out[0] - 0.75 * 0.25).abs() < 1e-6);
 
-        mixer.trigger(2, &clip(0.8, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 0.0);
+        mixer.trigger(2, &clip(0.75, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 0.0);
         let muted = rendered(&mut mixer);
         assert_eq!(muted[0], 0.0);
     }
@@ -304,12 +307,24 @@ mod tests {
     #[test]
     fn empty_clip_never_starts() {
         let mut mixer = SoundMixer::new();
-        let empty: Arc<[f32]> = Vec::<f32>::new().into();
+        let empty: Arc<[i16]> = Vec::<i16>::new().into();
         assert_eq!(
             mixer.trigger(1, &empty, PlayMode::Overlap, 100.0),
             TriggerOutcome::Stopped
         );
         assert!(mixer.is_idle());
+    }
+
+    #[test]
+    fn i16_samples_map_to_the_unit_range() {
+        let mut mixer = SoundMixer::new();
+        let data: Arc<[i16]> = vec![i16::MIN; INTERNAL_FRAME_SAMPLES].into();
+        mixer.trigger(1, &data, PlayMode::Overlap, 100.0);
+        assert_eq!(rendered(&mut mixer)[0], -1.0);
+
+        let peak: Arc<[i16]> = vec![i16::MAX; INTERNAL_FRAME_SAMPLES].into();
+        mixer.trigger(2, &peak, PlayMode::Overlap, 100.0);
+        assert!((rendered(&mut mixer)[0] - 32767.0 / 32768.0).abs() < 1e-6);
     }
 
     #[test]
@@ -323,8 +338,8 @@ mod tests {
         };
         let mut graph = MixerGraph::new(gains, false, false);
         let mut sounds = SoundMixer::new();
-        sounds.trigger(1, &clip(0.2, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 100.0);
-        sounds.trigger(2, &clip(0.3, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 100.0);
+        sounds.trigger(1, &clip(0.25, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 100.0);
+        sounds.trigger(2, &clip(0.25, INTERNAL_FRAME_SAMPLES), PlayMode::Overlap, 100.0);
 
         let mut sfx = [0.0_f32; INTERNAL_FRAME_SAMPLES];
         assert!(sounds.render(&mut sfx));
