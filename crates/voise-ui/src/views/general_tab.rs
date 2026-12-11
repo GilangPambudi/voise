@@ -232,6 +232,21 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                 ) {
                     state.mark_config_dirty();
                 }
+
+                subtle_divider(ui, &tokens, inner_w);
+
+                if toggle_row(
+                    ui,
+                    &tokens,
+                    "Mute sound cues",
+                    "Speaks 'microphone muted' / 'microphone activated' in your headphones. Uses TeamSpeak 3's voice if installed, otherwise short tones.",
+                    &mut state.config.mute_sound_cues,
+                ) {
+                    state.send_engine(EngineCommand::SetMuteSoundCues(
+                        state.config.mute_sound_cues,
+                    ));
+                    state.mark_config_dirty();
+                }
             });
         },
         |ui, state, col_w| {

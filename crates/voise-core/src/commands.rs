@@ -8,6 +8,7 @@ pub enum EngineCommand {
     SetMonitorOutputDevice(Option<String>),
     SetEnginePower(bool),
     SetMuted(bool),
+    SetMuteSoundCues(bool),
     SetPushToTalkActive(bool),
     SetPushToTalkMode {
         enabled: bool,

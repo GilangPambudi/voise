@@ -40,6 +40,7 @@ pub struct VoiseConfig {
     pub launch_at_startup: bool,
     pub start_minimized: bool,
     pub close_to_tray: bool,
+    pub mute_sound_cues: bool,
     pub shortcuts: ShortcutMap,
 }
 
@@ -63,6 +64,7 @@ impl Default for VoiseConfig {
             launch_at_startup: false,
             start_minimized: true,
             close_to_tray: true,
+            mute_sound_cues: true,
             shortcuts: ShortcutMap::default(),
         }
     }

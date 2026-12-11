@@ -206,6 +206,7 @@ impl Drop for AudioEngineHandle {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod platform_runner {
     use super::*;
+    use crate::cues::{MuteCues, cue_target, prepare_playback};
     use crate::diagnostic::{DiagnosticSession, StreamInfo};
     use crate::platform::capture::{CaptureStream, start_capture, start_capture_with};
     use crate::platform::hotplug::HotplugWatcher;
@@ -213,9 +214,12 @@ mod platform_runner {
     use crate::platform::sessions::SessionWatcher;
     use crate::platform::{ComGuard, MmcssGuard, StreamKind, enumerate_devices};
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
     use std::thread;
-    use voise_core::{DenoiserEngine, INTERNAL_FRAME_SAMPLES, ModelLoadState, RouteStatus};
+    use voise_core::{
+        DenoiserEngine, INTERNAL_FRAME_SAMPLES, MixerGains, ModelLoadState, RouteStatus,
+    };
     use voise_dsp::{InputResampler, SinkResampler, VoicePipeline};
 
     const RINGBUF_CAPACITY: usize = 4800 * 4;
@@ -233,6 +237,10 @@ mod platform_runner {
     const FAST_ATTEMPTS: u32 = 5;
     const AUDIO_STALL: Duration = Duration::from_secs(2);
     const LOOP_GAP: Duration = Duration::from_secs(5);
+    const CUE_QUEUE_MS: usize = 100;
+    const CUE_POLL: Duration = Duration::from_millis(5);
+    const CUE_DEVICE_FLUSH: Duration = Duration::from_millis(150);
+    const CUE_DEADLINE_SLACK: Duration = Duration::from_secs(3);
 
     struct ActiveCapture {
         _stream: CaptureStream,
@@ -255,6 +263,7 @@ mod platform_runner {
     struct Persist {
         config: VoiseConfig,
         hear_myself: bool,
+        muted: bool,
         engine: DenoiserEngine,
         replay: Vec<EngineCommand>,
     }
@@ -483,6 +492,76 @@ mod platform_runner {
         }
     }
 
+    fn play_cue(device_id: String, cue: Arc<[f32]>, gain: f32, stop: Arc<AtomicBool>) {
+        let (mut producer, consumer) = rtrb::RingBuffer::new(RINGBUF_CAPACITY);
+        let (err_tx, _err_rx) = crossbeam_channel::bounded::<StreamKind>(1);
+        let Ok((stream, rate, channels)) = start_render(
+            &device_id,
+            consumer,
+            Arc::new(AtomicTelemetry::default()),
+            StreamKind::Monitor,
+            err_tx,
+        ) else {
+            return;
+        };
+        let ch = usize::from(channels).max(1);
+        let samples = prepare_playback(&cue, rate, ch, gain);
+        let max_queued =
+            ((rate as usize * CUE_QUEUE_MS / 1000).max(1) * ch).min(RINGBUF_CAPACITY / 2);
+        let frames = (samples.len() / ch) as u64;
+        let deadline = Instant::now()
+            + Duration::from_millis(frames * 1000 / u64::from(rate.max(1)))
+            + CUE_DEADLINE_SLACK;
+        let live = || {
+            !stop.load(Ordering::Acquire) && !stream.is_finished() && Instant::now() < deadline
+        };
+
+        let mut written = 0;
+        while written < samples.len() && live() {
+            let queued = RINGBUF_CAPACITY - producer.slots();
+            let room = max_queued.saturating_sub(queued) / ch * ch;
+            let n = room.min(samples.len() - written);
+            for &sample in &samples[written..written + n] {
+                let _ = producer.push(sample);
+            }
+            written += n;
+            thread::sleep(CUE_POLL);
+        }
+        while producer.slots() < RINGBUF_CAPACITY && live() {
+            thread::sleep(CUE_POLL);
+        }
+        if !stop.load(Ordering::Acquire) {
+            thread::sleep(CUE_DEVICE_FLUSH);
+        }
+    }
+
+    fn trigger_mute_cue(
+        muted: bool,
+        persist: &Persist,
+        inventory: &DeviceInventory,
+        cues: &OnceLock<MuteCues>,
+        cancel: &mut Option<Arc<AtomicBool>>,
+    ) {
+        let Some(device_id) = cue_target(inventory, &persist.config) else {
+            return;
+        };
+        if let Some(previous) = cancel.take() {
+            previous.store(true, Ordering::Release);
+        }
+        let cue = cues
+            .get()
+            .map_or_else(|| MuteCues::synthesized().select(muted), |c| c.select(muted));
+        let gain = MixerGains::slider_to_linear(persist.config.mixer.master_monitor);
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let spawned = thread::Builder::new()
+            .name("voise-cue".to_string())
+            .spawn(move || play_cue(device_id, cue, gain, thread_stop));
+        if spawned.is_ok() {
+            *cancel = Some(stop);
+        }
+    }
+
     pub fn start_engine(
         config: VoiseConfig,
         telemetry: Arc<AtomicTelemetry>,
@@ -536,6 +615,16 @@ mod platform_runner {
                 }
             });
 
+        let cues: Arc<OnceLock<MuteCues>> = Arc::new(OnceLock::new());
+        {
+            let cues = Arc::clone(&cues);
+            let _ = thread::Builder::new()
+                .name("voise-cue-loader".to_string())
+                .spawn(move || {
+                    let _ = cues.set(MuteCues::load());
+                });
+        }
+
         let worker = thread::Builder::new()
             .name("voise-dsp".to_string())
             .spawn(move || {
@@ -545,6 +634,7 @@ mod platform_runner {
                 let mut persist = Persist {
                     engine: config.denoiser_engine,
                     hear_myself: false,
+                    muted: false,
                     replay: Vec::with_capacity(32),
                     config,
                 };
@@ -575,6 +665,7 @@ mod platform_runner {
                         let mut last_tick = Instant::now();
                         let mut overload = OverloadMeter::default();
                         let mut diag: Option<ActiveDiagnostic> = None;
+                        let mut cue_cancel: Option<Arc<AtomicBool>> = None;
 
                         let mut cap_interleaved = vec![0.0_f32; 4096];
                         let mut mono_48k = Vec::with_capacity(4096);
@@ -673,6 +764,29 @@ mod platform_runner {
                                                 ),
                                             );
                                         }
+                                    }
+                                    EngineCommand::SetMuted(muted) => {
+                                        let changed = persist.muted != muted;
+                                        persist.muted = muted;
+                                        pipeline.apply_command(&cmd);
+                                        record_command(&mut persist.replay, &cmd);
+                                        if changed && persist.config.mute_sound_cues {
+                                            trigger_mute_cue(
+                                                muted,
+                                                &persist,
+                                                &inventory,
+                                                &cues,
+                                                &mut cue_cancel,
+                                            );
+                                        }
+                                    }
+                                    EngineCommand::SetMuteSoundCues(enabled) => {
+                                        persist.config.mute_sound_cues = enabled;
+                                    }
+                                    EngineCommand::SetMixerGains(gains) => {
+                                        persist.config.mixer = gains.clamped();
+                                        pipeline.apply_command(&cmd);
+                                        record_command(&mut persist.replay, &cmd);
                                     }
                                     other => {
                                         pipeline.apply_command(&other);
