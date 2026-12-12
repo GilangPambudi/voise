@@ -4,6 +4,7 @@ use crate::limiter::SoftLimiter;
 use crate::mixer::MixerGraph;
 use crate::noise_gate::NoiseGate;
 use crate::voice_dynamics::{DynamicsTuning, HighPass, VoiceDynamics};
+use crate::voice_fx::VoiceChanger;
 use deep_filter_rt::tract::DfTract;
 use voise_core::{
     AtomicTelemetry, EngineCommand, EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE,
@@ -65,6 +66,7 @@ pub struct VoicePipeline {
     eq: VocalEq,
     high_pass: HighPass,
     dynamics: VoiceDynamics,
+    voice: VoiceChanger,
     limiter: SoftLimiter,
     mixer: MixerGraph,
     last_power: bool,
@@ -79,7 +81,11 @@ impl VoicePipeline {
         let cfg = initial_config.clone().sanitized();
         let active_eq = cfg.active_eq();
         let input_gain_lin = MixerGains::slider_to_linear(cfg.mixer.mic_input);
-        let voice_vol_lin = MixerGains::slider_to_linear(active_eq.voice_volume);
+        let voice_vol_lin = if cfg.active_voice.is_clean() {
+            MixerGains::slider_to_linear(active_eq.voice_volume)
+        } else {
+            1.0
+        };
 
         Self {
             engine_power: cfg.engine_power,
@@ -98,6 +104,7 @@ impl VoicePipeline {
             eq: VocalEq::with_preset(active_eq, cfg.active_preset),
             high_pass: HighPass::default(),
             dynamics: VoiceDynamics::default(),
+            voice: VoiceChanger::new(cfg.active_voice, &cfg.voices),
             limiter: SoftLimiter::default(),
             mixer: MixerGraph::new(cfg.mixer, false, false),
             last_power: cfg.engine_power,
@@ -135,8 +142,15 @@ impl VoicePipeline {
         let eq = self.current_eq();
         self.eq.set_preset(self.active_preset);
         self.eq.update(eq);
-        self.voice_volume
-            .set_target(MixerGains::slider_to_linear(eq.voice_volume));
+        self.voice_volume.set_target(self.voice_volume_target());
+    }
+
+    fn voice_volume_target(&self) -> f32 {
+        if self.voice.voice().is_clean() {
+            MixerGains::slider_to_linear(self.current_eq().voice_volume)
+        } else {
+            1.0
+        }
     }
 
     fn is_effectively_muted(&self) -> bool {
@@ -216,6 +230,13 @@ impl VoicePipeline {
                 self.input_gain
                     .set_target(MixerGains::slider_to_linear(clamped.mic_input));
                 self.mixer.set_gains(clamped);
+            }
+            EngineCommand::SetVoice(voice) => {
+                self.voice.set_voice(*voice);
+                self.voice_volume.set_target(self.voice_volume_target());
+            }
+            EngineCommand::SetVoiceParams(params) => {
+                self.voice.set_params(params);
             }
             EngineCommand::SetInputDevice(_)
             | EngineCommand::SetVirtualOutputDevice(_)
@@ -298,11 +319,14 @@ impl VoicePipeline {
                 self.eq.reset();
                 self.high_pass.reset();
                 self.dynamics.reset();
+                self.voice.reset();
             }
 
             for sample in self.denoised_buf.iter_mut() {
                 *sample *= self.voice_volume.next_sample();
             }
+
+            self.voice.process_frame(&mut self.denoised_buf);
         }
 
         if power_changed {
@@ -330,7 +354,7 @@ impl VoicePipeline {
                 out_monitor_48k_mono,
             );
         } else {
-            let target_vol = MixerGains::slider_to_linear(self.current_eq().voice_volume);
+            let target_vol = self.voice_volume_target();
             self.voice_volume.snap(target_vol);
             self.mixer.process_frame(
                 &self.work_buf,
@@ -353,7 +377,8 @@ impl VoicePipeline {
         if !self.engine_power {
             return 0;
         }
-        ((self.denoiser.algorithmic_delay_samples() as u32) * 1000) / INTERNAL_SAMPLE_RATE
+        let samples = self.denoiser.algorithmic_delay_samples() + self.voice.algorithmic_delay_samples();
+        ((samples as u32) * 1000) / INTERNAL_SAMPLE_RATE
     }
 
     pub fn reset(&mut self) {
@@ -361,6 +386,7 @@ impl VoicePipeline {
         self.denoiser.reset();
         self.noise_gate.reset();
         self.eq.reset();
+        self.voice.reset();
         self.mixer.reset(self.is_effectively_muted());
         self.work_buf.fill(0.0);
         self.denoised_buf.fill(0.0);

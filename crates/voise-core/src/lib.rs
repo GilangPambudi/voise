@@ -8,6 +8,7 @@ pub mod output_guard;
 pub mod shortcuts;
 pub mod soundboard;
 pub mod telemetry;
+pub mod voices;
 
 pub use commands::{EngineCommand, EngineEvent};
 pub use config::{ConfigError, ConfigLoadResult, VoiseConfig};
@@ -24,3 +25,7 @@ pub use soundboard::{
     MAX_SOUND_SECONDS, MAX_SOUND_VOICES, PlayMode, SoundDef, SoundEntry, sound_id_hash,
 };
 pub use telemetry::{AtomicTelemetry, TelemetrySnapshot};
+pub use voices::{
+    AlienParams, CaveParams, ChipmunkParams, DeepParams, EchoParams, RadioParams, RobotParams,
+    TelephoneParams, VoiceId, VoiceParams,
+};

@@ -92,7 +92,7 @@ impl NoiseGateParams {
     }
 }
 
-fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+pub(crate) fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() {
         value.clamp(min, max)
     } else {

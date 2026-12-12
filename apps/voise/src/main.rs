@@ -491,6 +491,12 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     EngineCommand::SetPreset(p) => {
                                         config.active_preset = *p;
                                     }
+                                    EngineCommand::SetVoice(v) => {
+                                        config.set_active_voice(*v);
+                                    }
+                                    EngineCommand::SetVoiceParams(p) => {
+                                        config.voices = p.clamped();
+                                    }
                                     _ => {}
                                 }
                                 send_audio(cmd);
@@ -599,8 +605,25 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     egui_ctx.request_repaint();
                                 }
                             }
+                            HotkeyEvent::SetVoice(voice) => {
+                                config.set_active_voice(voice);
+                                send_audio(EngineCommand::SetVoice(voice));
+                                let _ = args.host_sync_tx.try_send(HostUiSync::SetVoice(voice));
+                                persist_config(&config);
+                                if window_visible {
+                                    egui_ctx.request_repaint();
+                                }
+                            }
                             HotkeyEvent::Action(action) => {
                                 match action {
+                                    ShortcutAction::SwapVoice => {
+                                        let target = config.swap_voice_target();
+                                        config.set_active_voice(target);
+                                        send_audio(EngineCommand::SetVoice(target));
+                                        let _ =
+                                            args.host_sync_tx.try_send(HostUiSync::SetVoice(target));
+                                        persist_config(&config);
+                                    }
                                     ShortcutAction::SwapPreset => {
                                         config.active_preset = config.active_preset.swapped();
                                         let eq = config.active_eq();

@@ -2,13 +2,16 @@ use crossbeam_channel::Sender;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use voise_core::{KeyCode, KeyCombo, ModifierMask, PressedModifiers, ShortcutAction, ShortcutMap};
+use voise_core::{
+    KeyCode, KeyCombo, ModifierMask, PressedModifiers, ShortcutAction, ShortcutMap, VoiceId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyEvent {
     Action(ShortcutAction),
     PttChanged(bool),
     PlaySound(String),
+    SetVoice(VoiceId),
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -109,6 +112,10 @@ impl KeyboardStateMachine {
                 && action != ShortcutAction::PushToTalk
             {
                 return (Some(HotkeyEvent::Action(action)), None);
+            }
+
+            if let Some(voice) = shortcuts.find_matching_voice(self.modifiers, key) {
+                return (Some(HotkeyEvent::SetVoice(voice)), None);
             }
 
             if let Some(sound_id) = shortcuts.find_matching_sound(self.modifiers, key) {
@@ -381,7 +388,7 @@ mod imp {
             HotkeyEvent::PttChanged(false) => {
                 let _ = unsafe { KillTimer(Some(hwnd), PTT_POLL_TIMER_ID) };
             }
-            HotkeyEvent::Action(_) | HotkeyEvent::PlaySound(_) => {}
+            HotkeyEvent::Action(_) | HotkeyEvent::PlaySound(_) | HotkeyEvent::SetVoice(_) => {}
         }
         let _ = ctx.event_tx.try_send(ev);
     }
@@ -956,6 +963,24 @@ mod tests {
             (Some(HotkeyEvent::PlaySound("snd-3".to_owned())), None)
         );
         assert_eq!(sm.handle_key(KeyCode::F8, true, false, &map), (None, None));
+    }
+
+    #[test]
+    fn voice_shortcuts_fire_set_voice_and_swap_action() {
+        let mut map = ShortcutMap::default();
+        map.set_voice_binding(VoiceId::Robot, KeyCombo::single(KeyCode::F3));
+        map.set_binding(ShortcutAction::SwapVoice, KeyCombo::single(KeyCode::F4));
+
+        let mut sm = KeyboardStateMachine::new();
+        assert_eq!(
+            sm.handle_key(KeyCode::F3, true, false, &map),
+            (Some(HotkeyEvent::SetVoice(VoiceId::Robot)), None)
+        );
+        assert_eq!(sm.handle_key(KeyCode::F3, false, false, &map), (None, None));
+        assert_eq!(
+            sm.handle_key(KeyCode::F4, true, false, &map),
+            (Some(HotkeyEvent::Action(ShortcutAction::SwapVoice)), None)
+        );
     }
 
     #[test]

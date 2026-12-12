@@ -1,6 +1,7 @@
 use crate::devices::{DeviceInventory, ModelLoadState, RouteStatus};
 use crate::dsp_params::{DenoiserEngine, EqParams, MixerGains, PresetId};
 use crate::soundboard::SoundDef;
+use crate::voices::{VoiceId, VoiceParams};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineCommand {
@@ -27,6 +28,8 @@ pub enum EngineCommand {
     SetPreset(PresetId),
     SetEq(EqParams),
     SetMixerGains(MixerGains),
+    SetVoice(VoiceId),
+    SetVoiceParams(VoiceParams),
     SetSounds(Vec<SoundDef>),
     PreloadSound(String),
     PlaySound(String),

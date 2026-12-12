@@ -1,6 +1,7 @@
 use crate::dsp_params::{DenoiserEngine, EqParams, MixerGains, NoiseGateParams, PresetId, ThemeMode};
 use crate::shortcuts::ShortcutMap;
 use crate::soundboard::{SoundEntry, sanitize_sounds};
+use crate::voices::{VoiceId, VoiceParams};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -45,6 +46,13 @@ pub struct VoiseConfig {
     pub guard_default_output: bool,
     pub shortcuts: ShortcutMap,
     pub soundboard: Vec<SoundEntry>,
+    pub active_voice: VoiceId,
+    pub last_voice: VoiceId,
+    pub voices: VoiceParams,
+}
+
+fn default_last_voice() -> VoiceId {
+    VoiceId::Deep
 }
 
 impl Default for VoiseConfig {
@@ -71,6 +79,9 @@ impl Default for VoiseConfig {
             guard_default_output: true,
             shortcuts: ShortcutMap::default(),
             soundboard: Vec::new(),
+            active_voice: VoiceId::Clean,
+            last_voice: default_last_voice(),
+            voices: VoiceParams::default(),
         }
     }
 }
@@ -95,11 +106,36 @@ impl VoiseConfig {
         self.clean_mic_eq = self.clean_mic_eq.clamped();
         self.flat_eq = self.flat_eq.clamped();
         self.mixer = self.mixer.clamped();
+        self.voices = self.voices.clamped();
+        if !self.active_voice.is_clean() {
+            self.last_voice = self.active_voice;
+        } else if self.last_voice.is_clean() {
+            self.last_voice = default_last_voice();
+        }
         self.soundboard = sanitize_sounds(self.soundboard);
         let known: Vec<&str> = self.soundboard.iter().map(|s| s.id.as_str()).collect();
         self.shortcuts
             .retain_sound_bindings(|id| known.contains(&id));
         self
+    }
+
+    pub fn set_active_voice(&mut self, voice: VoiceId) {
+        if !voice.is_clean() {
+            self.last_voice = voice;
+        }
+        self.active_voice = voice;
+    }
+
+    pub fn swap_voice_target(&self) -> VoiceId {
+        if self.active_voice.is_clean() {
+            if self.last_voice.is_clean() {
+                default_last_voice()
+            } else {
+                self.last_voice
+            }
+        } else {
+            VoiceId::Clean
+        }
     }
 
     pub fn active_eq(&self) -> EqParams {
@@ -271,6 +307,50 @@ mod tests {
         assert!(loaded.recovered_from_corrupt.is_none());
         assert!(loaded.config.soundboard.is_empty());
         assert_eq!(loaded.config.mixer.mic_input, 90.0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_without_voice_fields_loads_with_voice_defaults() {
+        let dir = std::env::temp_dir().join(format!("voise_cfg_voice_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(&path, "theme = \"light\"\n\n[mixer]\nmic_input = 90.0\n").expect("write");
+
+        let loaded = VoiseConfig::load_from_path(&path);
+        assert!(loaded.recovered_from_corrupt.is_none());
+        assert_eq!(loaded.config.active_voice, VoiceId::Clean);
+        assert_eq!(loaded.config.last_voice, VoiceId::Deep);
+        assert_eq!(loaded.config.voices, VoiceParams::default());
+        assert!(loaded.config.shortcuts.voice_bindings.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_swap_uses_last_voice_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("voise_cfg_vswap_{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut cfg = VoiseConfig::default();
+        assert_eq!(cfg.swap_voice_target(), VoiceId::Deep);
+        cfg.set_active_voice(VoiceId::Robot);
+        assert_eq!(cfg.swap_voice_target(), VoiceId::Clean);
+        cfg.set_active_voice(VoiceId::Clean);
+        assert_eq!(cfg.last_voice, VoiceId::Robot);
+        assert_eq!(cfg.swap_voice_target(), VoiceId::Robot);
+        cfg.voices.echo.delay_ms = 500.0;
+        cfg.shortcuts
+            .voice_bindings
+            .insert(VoiceId::Echo, KeyCombo::single(KeyCode::F7));
+
+        cfg.save_to_path(&path).expect("save config");
+        let loaded = VoiseConfig::load_from_path(&path);
+        assert!(loaded.recovered_from_corrupt.is_none());
+        assert_eq!(loaded.config, cfg);
 
         let _ = fs::remove_dir_all(&dir);
     }

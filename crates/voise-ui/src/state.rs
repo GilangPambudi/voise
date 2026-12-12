@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voise_core::{
     AtomicTelemetry, DenoiserEngine, DeviceInventory, EngineCommand, EngineEvent, KeyCombo,
-    ModelLoadState, PresetId, RouteStatus, ShortcutAction, ThemeMode, VoiseConfig,
+    ModelLoadState, PresetId, RouteStatus, ShortcutAction, ThemeMode, VoiceId, VoiseConfig,
 };
 
 pub const DIAG_SECS: f32 = 10.0;
@@ -22,6 +22,7 @@ pub enum HostUiSync {
     SetNoiseReductionEnabled(bool),
     SetDenoiserEngine(DenoiserEngine),
     SetPreset(PresetId),
+    SetVoice(VoiceId),
     ForceQuit,
 }
 
@@ -406,6 +407,10 @@ impl UiState {
             HostUiSync::SetPreset(preset) => {
                 self.config.active_preset = preset;
                 self.last_saved_config.active_preset = preset;
+            }
+            HostUiSync::SetVoice(voice) => {
+                self.config.set_active_voice(voice);
+                self.last_saved_config.set_active_voice(voice);
             }
             HostUiSync::ForceQuit => {
                 return true;

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voise · Voice changer mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#EEF0F3;--sidebar:#FFFFFF;--surface:#FFFFFF;--surface-2:#E9ECF1;--hover:#DDE1E8;--border:#CFD5DE;
+  --fg:#0D0F14;--muted:#474E5C;--faint:#7D8494;--accent:#2F5FE0;--accent-fg:#FFFFFF;--accent-soft:rgba(47,95,224,.12);
+  --track:#CDD3DC;--red:#DC2626;--red-soft:rgba(220,38,38,.12);
+}
+.dark{
+  --bg:#09090B;--sidebar:#0F0F12;--surface:#17171C;--surface-2:#22222A;--hover:#2D2D37;--border:#34343F;
+  --fg:#FAFAFA;--muted:#B6B6C2;--faint:#777785;--accent:#5B8CFF;--accent-soft:rgba(91,140,255,.16);
+  --track:#3A3A46;--red:#EF4444;--red-soft:rgba(239,68,68,.18);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Figtree,system-ui,sans-serif;background:var(--sidebar);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.titlebar{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 16px;flex:none}
+.brand{display:flex;align-items:center;gap:12px;font-weight:600;font-size:17px}
+.tile{width:28px;height:28px;border-radius:7px;background:var(--accent)}
+.right{display:flex;gap:10px;align-items:center;width:258px}
+.metric{flex:1;height:36px;display:flex;align-items:center;justify-content:center;font-family:"JetBrains Mono",monospace;font-size:12px;font-weight:500;border:1px solid var(--border);border-radius:10px;padding:0 12px;white-space:nowrap}
+.iconbtn{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:grid;place-items:center;color:var(--fg);cursor:pointer}
+.main{flex:1;display:flex;min-height:0;padding:2px 12px 12px 0}
+.nav{width:60px;flex:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0 16px}
+.nav .sp{flex:1}
+.nav button{width:40px;height:40px;border-radius:10px;border:0;background:transparent;color:var(--faint);display:grid;place-items:center;cursor:pointer}
+.nav button:hover{background:var(--hover);color:var(--fg)}
+.nav button.on{background:var(--accent);color:var(--accent-fg)}
+.content{flex:1;margin-left:4px;background:var(--bg);border:1px solid var(--border);border-radius:16px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.tabs{display:flex;padding:0 20px;border-bottom:1px solid var(--border);height:46px;align-items:flex-end;flex:none}
+.tabs span{font-weight:600;font-size:14px;padding:0 12px 13px;border-bottom:2.5px solid var(--accent)}
+.body{flex:1;display:flex;min-height:0}
+.list{flex:1;overflow:auto;padding:24px 24px 140px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:22px 12px}
+.voice{display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer;border:0;background:none;color:var(--fg);font:500 13px Figtree,sans-serif;padding:0}
+.av{width:76px;height:76px;border-radius:50%;background:var(--surface);border:1px solid var(--border);display:grid;place-items:center;color:var(--muted);position:relative}
+.voice:hover .av{background:var(--hover);color:var(--fg)}
+.voice.on .av{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:0 0 0 4px var(--accent-soft)}
+.kbd{position:absolute;bottom:-4px;right:-6px;font:500 10px "JetBrains Mono",monospace;background:var(--surface);border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:2px 5px}
+.panel{width:258px;flex:none;margin-left:12px;border:1px solid var(--border);border-radius:16px;background:var(--surface);overflow:auto;padding:20px 16px;display:flex;flex-direction:column;gap:16px}
+.seg{display:flex;background:var(--surface-2);border-radius:10px;padding:3px}
+.seg button{flex:1;height:34px;border:0;border-radius:8px;background:none;font:500 14px Figtree,sans-serif;color:var(--muted);cursor:pointer}
+.seg button.on{background:var(--surface);color:var(--fg);box-shadow:0 1px 2px rgba(13,15,20,.08)}
+.prow .top .box{font:500 13px "JetBrains Mono",monospace;color:var(--fg);background:var(--surface-2);border-radius:8px;padding:5px 10px;min-width:54px;text-align:center}
+.ph{display:flex;align-items:center;gap:14px}
+.ph .av{width:60px;height:60px;background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.ph h2{margin:0;font-size:16px;font-weight:700}
+.ph p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.pact{display:flex;gap:8px}
+.chip{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:34px;border-radius:17px;background:var(--surface-2);color:var(--fg);font:500 13px Figtree,sans-serif;border:0;cursor:pointer}
+.chip.icon{flex:none;width:34px}
+.chip:hover{background:var(--hover)}
+.sec{font-size:12px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-top:4px}
+.prow{display:flex;flex-direction:column;gap:8px}
+.prow .top{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--fg);font-weight:600}
+.prow .top b{font:500 12px "JetBrains Mono",monospace;color:var(--fg)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.trow{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:500}
+.sw{width:38px;height:22px;border-radius:11px;background:var(--track);position:relative;cursor:pointer;border:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--accent)}.sw.on::after{left:19px}
+.note{color:var(--muted);font-size:13px;margin:0}
+
+.dockwrap{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center;pointer-events:none}
+.dock{pointer-events:auto;height:58px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:29px;box-shadow:0 6px 18px rgba(13,15,20,.10);position:relative}
+.round{width:36px;height:36px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer}
+.power{background:var(--fg);color:var(--bg)}
+.hp{background:var(--surface-2);color:var(--fg)}
+.vbtn{width:44px;height:44px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;cursor:pointer;position:relative}
+.vbtn.clean{background:var(--surface-2);color:var(--fg)}
+.muted-badge{display:none;position:absolute;top:-4px;right:-4px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;place-items:center;border:2px solid var(--surface)}
+.is-muted .muted-badge{display:grid}
+.swap{position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%) translateY(4px);opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:4px 10px 4px 4px;font-size:12px;font-weight:500;white-space:nowrap;box-shadow:0 6px 18px rgba(13,15,20,.10)}
+.swap i{width:24px;height:24px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;color:var(--fg)}
+.vwrap{position:relative}
+.vwrap:hover .swap{opacity:1;transform:translateX(-50%) translateY(0)}
+.status{position:absolute;left:0;right:0;bottom:10px;text-align:center;color:var(--muted);font-size:13px}
+.hint{position:absolute;top:58px;right:316px;font-size:12px;color:var(--faint);text-align:right;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="brand"><div class="tile"></div>Voise</div>
+  <div class="right">
+    <div class="metric">● ~140 MB · 48 kHz · 25 ms</div>
+    <button class="iconbtn" id="theme" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  </div>
+</div>
+<div class="main">
+  <nav class="nav">
+    <button aria-label="Audio" title="Audio"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="on" aria-label="Voices" title="Voices"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M19 15l.8 1.7 1.7.8-1.7.8L19 20l-.8-1.7-1.7-.8 1.7-.8z"/></svg></button>
+    <button aria-label="Soundboard" title="Soundboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h1M7 8v8M11 4v16M15 7v10M19 10v4M22 12h-1"/></svg></button>
+    <div class="sp"></div>
+    <button aria-label="Settings" title="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+  </nav>
+  <section class="content">
+    <div class="tabs"><span>Voices</span></div>
+    <div class="body">
+      <div class="list"><div class="grid" id="grid"></div></div>
+    </div>
+    <div class="dockwrap">
+      <div class="dock">
+        <button class="round power" aria-label="Power" title="Power"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg></button>
+        <div class="vwrap">
+          <button class="vbtn" id="vbtn" aria-label="Swap voice"></button>
+          <div class="swap" id="swap"></div>
+        </div>
+        <button class="round hp" aria-label="Hear myself" title="Hear myself"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>
+      </div>
+    </div>
+    <div class="status" id="status"></div>
+  </section>
+  <aside class="panel" id="panel"></aside>
+</div>
+<script>
+const I={
+  mic:'<path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  down:'<path d="M12 4v14M6 12l6 6 6-6"/>',
+  up:'<path d="M12 20V6M6 12l6-6 6 6"/>',
+  robot:'<rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 16h6"/>',
+  alien:'<path d="M12 3c4.4 0 8 3 8 7.5S15 21 12 21 4 15 4 10.5 7.6 3 12 3z"/><path d="M8 11l3 1.5M16 11l-3 1.5"/>',
+  radio:'<rect x="7" y="7" width="10" height="14" rx="2"/><path d="M10 7V3M10 11h4M10 14h4"/>',
+  phone:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+  cave:'<path d="M3 20c0-8 4-14 9-14s9 6 9 14"/><path d="M9 20c0-4 1.3-7 3-7s3 3 3 7"/>',
+  echo:'<path d="M4 12h2M8 9v6M12 6v12M16 9v6M20 12h0"/><path d="M2 12a10 10 0 0 0 0 0"/>'
+};
+const ico=(k,s)=>'<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+I[k]+'</svg>';
+const S=(label,min,max,val,unit)=>({t:'s',label,min,max,val,unit:unit||''});
+const T=(label,val)=>({t:'t',label,val});
+const voices=[
+  {id:'clean',name:'Clean Mic',desc:'Vocal EQ with a soft limiter.',icon:'mic',key:'F1',preset:true,params:[S('Volume',0,150,100),S('Bass',0,100,50),S('Mid',0,100,79),S('Treble',0,100,50)]},
+  {id:'deep',name:'Deep',desc:'Lower, heavier voice.',icon:'down',key:'F2',params:[S('Voice volume',0,150,100),S('Pitch',-12,0,-5,' st'),S('Formant',-50,0,-20)]},
+  {id:'chip',name:'Chipmunk',desc:'Higher, squeaky voice.',icon:'up',key:'',params:[S('Voice volume',0,150,100),S('Pitch',0,12,7,' st'),S('Formant',0,50,25)]},
+  {id:'robot',name:'Robot',desc:'Metallic, flat voice.',icon:'robot',key:'F3',params:[S('Voice volume',0,150,100),S('Pitch',-12,12,0,' st'),S('Metal',0,100,60)]},
+  {id:'alien',name:'Alien',desc:'Wobbling, strange voice.',icon:'alien',key:'',params:[S('Voice volume',0,150,100),S('Pitch',-12,12,4,' st'),S('Wobble speed',1,20,6,' Hz')]},
+  {id:'radio',name:'Radio',desc:'Walkie-talkie.',icon:'radio',key:'',params:[S('Voice volume',0,150,100),S('Pitch',-12,12,0,' st'),T('Static noise',true),T('Beep when you stop talking',true)]},
+  {id:'phone',name:'Telephone',desc:'Old phone line.',icon:'phone',key:'',params:[S('Voice volume',0,150,100),S('Line quality',0,100,40)]},
+  {id:'cave',name:'Cave',desc:'Big echoing room.',icon:'cave',key:'',params:[S('Voice volume',0,150,100),S('Room size',0,100,80),S('Wet',0,100,45)]},
+  {id:'echo',name:'Echo',desc:'Repeats what you say.',icon:'echo',key:'',params:[S('Voice volume',0,150,100),S('Delay',50,800,280,' ms'),S('Repeats',0,90,45,'%')]}
+];
+let cur='deep',last='clean',muted=false;
+const by=id=>voices.find(v=>v.id===id);
+function render(){
+  const g=document.getElementById('grid');g.innerHTML='';
+  voices.forEach(v=>{
+    const b=document.createElement('button');b.className='voice'+(v.id===cur?' on':'');
+    b.innerHTML='<div class="av">'+ico(v.icon,30)+(v.key?'<span class="kbd">'+v.key+'</span>':'')+'</div>'+v.name;
+    b.onclick=()=>select(v.id);g.appendChild(b);
+  });
+  const v=by(cur),p=document.getElementById('panel');
+  let h='<div class="ph"><div><h2>'+v.name+'</h2><p>'+v.desc+'</p></div></div>';
+  h+='<div class="pact"><button class="chip"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>'+(v.key?'Shortcut: '+v.key:'Add shortcut')+'</button><button class="chip icon" title="Reset to default" aria-label="Reset to default"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button></div>';
+  if(v.preset)h+='<div class="seg"><button class="on">Clean mic</button><button>Flat</button></div>';
+  v.params.forEach((q,i)=>{
+    if(q.t==='s')h+='<div class="prow"><div class="top">'+q.label+'<span class="box" id="pv'+i+'">'+q.val+q.unit+'</span></div><input type="range" min="'+q.min+'" max="'+q.max+'" value="'+q.val+'" data-i="'+i+'"></div>';
+    else h+='<div class="trow">'+q.label+'<button class="sw'+(q.val?' on':'')+'" data-i="'+i+'" aria-label="'+q.label+'"></button></div>';
+  });
+  if(v.note)h+='<p class="note">'+v.note+'</p>';
+  p.innerHTML=h;
+  p.querySelectorAll('input[type=range]').forEach(r=>r.oninput=()=>{const q=v.params[r.dataset.i];q.val=+r.value;document.getElementById('pv'+r.dataset.i).textContent=q.val+q.unit;});
+  p.querySelectorAll('.sw').forEach(s=>s.onclick=()=>{const q=v.params[s.dataset.i];q.val=!q.val;s.classList.toggle('on',q.val);});
+  const vb=document.getElementById('vbtn');
+  vb.className='vbtn'+(cur==='clean'?' clean':'')+(muted?' is-muted':'');
+  vb.innerHTML=ico(v.icon,20)+'<span class="muted-badge"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 4l16 16"/><path d="M12 3a3 3 0 0 1 3 3v5"/><path d="M5 11a7 7 0 0 0 11 5.7"/></svg></span>';
+  const target=cur==='clean'?last:'clean',t=by(target);
+  document.getElementById('swap').innerHTML='<i>'+ico(t.icon,14)+'</i>Swap to '+t.name;
+  document.getElementById('status').textContent=(muted?'Muted · ':'Live · ')+v.name;
+}
+function select(id){if(id===cur)return;if(cur!=='clean')last=cur;if(id!=='clean')last=id;cur=id;render();}
+document.getElementById('vbtn').onclick=()=>{if(cur==='clean'){cur=last;}else{last=cur;cur='clean';}render();};
+document.addEventListener('keydown',e=>{if(e.key==='m'||e.key==='M'){muted=!muted;render();}});
+document.getElementById('theme').onclick=()=>document.body.classList.toggle('dark');
+render();
+</script>
+</body>
+</html>

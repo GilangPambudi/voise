@@ -1,3 +1,4 @@
+use crate::voices::VoiceId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -350,6 +351,7 @@ pub enum ShortcutAction {
     PushToTalk,
     BringToFront,
     StopAllSounds,
+    SwapVoice,
 }
 
 impl ShortcutAction {
@@ -383,6 +385,7 @@ impl ShortcutAction {
             Self::PushToTalk => "Push to talk",
             Self::BringToFront => "Bring to front",
             Self::StopAllSounds => "Stop all sounds",
+            Self::SwapVoice => "Swap voice",
         }
     }
 }
@@ -392,6 +395,7 @@ impl ShortcutAction {
 pub struct ShortcutMap {
     pub bindings: BTreeMap<ShortcutAction, KeyCombo>,
     pub sound_bindings: BTreeMap<String, KeyCombo>,
+    pub voice_bindings: BTreeMap<VoiceId, KeyCombo>,
     pub ptt_release_delay_ms: u32,
 }
 
@@ -400,6 +404,7 @@ impl Default for ShortcutMap {
         Self {
             bindings: BTreeMap::new(),
             sound_bindings: BTreeMap::new(),
+            voice_bindings: BTreeMap::new(),
             ptt_release_delay_ms: 150,
         }
     }
@@ -422,8 +427,35 @@ impl ShortcutMap {
             self.bindings.remove(&prev);
         }
         self.sound_bindings.retain(|_, existing| *existing != combo);
+        self.voice_bindings.retain(|_, existing| *existing != combo);
         self.bindings.insert(action, combo);
         displaced
+    }
+
+    pub fn set_voice_binding(&mut self, voice: VoiceId, combo: KeyCombo) {
+        self.bindings.retain(|_, existing| *existing != combo);
+        self.sound_bindings.retain(|_, existing| *existing != combo);
+        self.voice_bindings
+            .retain(|id, existing| *id == voice || *existing != combo);
+        self.voice_bindings.insert(voice, combo);
+    }
+
+    pub fn clear_voice_binding(&mut self, voice: VoiceId) {
+        self.voice_bindings.remove(&voice);
+    }
+
+    pub fn voice_with_combo(&self, combo: KeyCombo) -> Option<VoiceId> {
+        self.voice_bindings
+            .iter()
+            .find(|&(_, existing)| *existing == combo)
+            .map(|(&voice, _)| voice)
+    }
+
+    pub fn find_matching_voice(&self, pressed: PressedModifiers, key: KeyCode) -> Option<VoiceId> {
+        self.voice_bindings
+            .iter()
+            .find(|(_, combo)| combo.key == key && combo.modifiers.matches(pressed))
+            .map(|(&voice, _)| voice)
     }
 
     pub fn sound_with_combo(&self, combo: KeyCombo) -> Option<&str> {
@@ -442,6 +474,7 @@ impl ShortcutMap {
 
     pub fn set_sound_binding(&mut self, sound_id: &str, combo: KeyCombo) {
         self.bindings.retain(|_, existing| *existing != combo);
+        self.voice_bindings.retain(|_, existing| *existing != combo);
         self.sound_bindings.retain(|id, existing| id == sound_id || *existing != combo);
         self.sound_bindings.insert(sound_id.to_owned(), combo);
     }
@@ -563,6 +596,37 @@ mod tests {
         map.set_binding(ShortcutAction::MuteToggle, f6);
         assert!(map.sound_bindings.is_empty());
         assert_eq!(map.action_with_combo(f6), Some(ShortcutAction::MuteToggle));
+    }
+
+    #[test]
+    fn voice_bindings_conflict_and_lookup() {
+        let mut map = ShortcutMap::default();
+        let f2 = KeyCombo::single(KeyCode::F2);
+        let f3 = KeyCombo::single(KeyCode::F3);
+
+        map.set_binding(ShortcutAction::SwapVoice, f2);
+        map.set_voice_binding(VoiceId::Deep, f2);
+        assert_eq!(map.get(ShortcutAction::SwapVoice), None);
+        assert_eq!(map.voice_with_combo(f2), Some(VoiceId::Deep));
+
+        map.set_voice_binding(VoiceId::Robot, f2);
+        assert_eq!(map.voice_with_combo(f2), Some(VoiceId::Robot));
+        assert_eq!(map.voice_bindings.len(), 1);
+
+        map.set_sound_binding("snd-1", f2);
+        assert!(map.voice_bindings.is_empty());
+
+        map.set_voice_binding(VoiceId::Echo, f3);
+        assert_eq!(
+            map.find_matching_voice(PressedModifiers::default(), KeyCode::F3),
+            Some(VoiceId::Echo)
+        );
+        assert_eq!(
+            map.find_matching_voice(PressedModifiers::default(), KeyCode::F4),
+            None
+        );
+        map.clear_voice_binding(VoiceId::Echo);
+        assert!(map.voice_bindings.is_empty());
     }
 
     #[test]
