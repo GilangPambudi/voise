@@ -34,7 +34,7 @@ This file governs **every AI agent, coordinator, orchestrator, and worker** touc
    - ZERO ML model initialization on audio threads (`DfTract::default()` loads only on the background loader thread).
 4. **Canonical Internal Audio Format:** `48,000 Hz`, mono, `f32`, `480 samples` (10 ms) per DSP frame.
 5. **RNNoise Scaling Invariant:** `nnnoiseless` requires inputs scaled to `[-32768.0, 32767.0]` and outputs divided by `32768.0`. `deep_filter_rt` (`DfTract`) uses normalized `[-1.0, 1.0]`. Never mix the two scales.
-6. **Unsafe Code Isolation:** `#![forbid(unsafe_code)]` in `voise-core`, `voise-dsp`, and `voise-ui`. `unsafe` is permitted ONLY inside `crates/voise-audio/src/windows/` for WASAPI COM interop and `apps/voise/src/{main,memory,hotkeys}.rs` for Win32/Raw Input/mimalloc FFI.
+6. **Unsafe Code Isolation:** `#![forbid(unsafe_code)]` in `voise-core`, `voise-dsp`, and `voise-ui`. `unsafe` is permitted ONLY inside `crates/voise-audio/src/windows/` for WASAPI COM interop and `apps/voise/src/{main,memory,hotkeys}.rs` for Win32/Raw Input/mimalloc FFI, plus `apps/voise-setup/src/` (installer and uninstaller Win32 FFI).
 7. **Cargo Optimization Profile:** Always keep `[profile.dev.package."*"] opt-level = 2` in workspace `Cargo.toml` so `tract`/`deep_filter_rt` and `egui` run at real-time speed even in dev checks.
 8. **No Backdrop Blur:** Never add blur shaders or heavy glassmorphism effects in UI.
 9. **Drive Space & CI Hygiene:** Master's Windows laptop has limited `C:` space (~33.8 GB free) and uses GitHub Actions (`windows-latest`) for compiling Rust (`DEC-015`). Never instruct or install Visual Studio Build Tools or Rust on `C:`; if Master ever opts into local builds later, point `RUSTUP_HOME` and `CARGO_HOME` to `D:`.

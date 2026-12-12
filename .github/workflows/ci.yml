@@ -68,8 +68,22 @@ jobs:
         with:
           key: exe-${{ steps.profile.outputs.dir }}
 
-      - name: Build voise.exe and voise-bench.exe
-        run: cargo build ${{ steps.profile.outputs.args }} --bin voise --bin voise-bench
+      - name: Build voise.exe, voise-bench.exe and the installer programs
+        run: cargo build ${{ steps.profile.outputs.args }} --bin voise --bin voise-bench --bin voise-setup --bin voise-uninstall --bin voise-pack
+
+      - name: Pack the installer
+        shell: pwsh
+        run: |
+          $dir = "target/${{ steps.profile.outputs.dir }}"
+          $line = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
+          if (-not $line) { throw "Couldn't read the version from Cargo.toml" }
+          $version = $line.Matches[0].Groups[1].Value
+          $name = "VoiseSetup-$version.exe"
+          & "$dir/voise-pack.exe" "$dir/voise-setup.exe" "$dir/$name"
+          if ($LASTEXITCODE -ne 0) { throw "voise-pack failed" }
+          $hash = (Get-FileHash -Algorithm SHA256 "$dir/$name").Hash.ToLower()
+          Set-Content -Encoding ascii "$dir/$name.sha256" "$hash  $name"
+          Get-Content "$dir/$name.sha256"
 
       - name: Upload voise.exe artifact
         uses: actions/upload-artifact@v4
@@ -78,6 +92,8 @@ jobs:
           path: |
             target/${{ steps.profile.outputs.dir }}/voise.exe
             target/${{ steps.profile.outputs.dir }}/voise-bench.exe
+            target/${{ steps.profile.outputs.dir }}/VoiseSetup-*.exe
+            target/${{ steps.profile.outputs.dir }}/VoiseSetup-*.exe.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -91,7 +107,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download voise.exe
+      - name: Download voise.exe and the installer
         uses: actions/download-artifact@v4
         with:
           name: voise-windows-x64-${{ github.sha }}
@@ -104,10 +120,16 @@ jobs:
         run: |
           notes=".github/release-notes/${TAG}.md"
           version="${TAG#stable-}"
+          installer=$(ls release/VoiseSetup-*.exe | head -n 1)
+          if [ -z "$installer" ] || [ ! -f "$installer.sha256" ]; then
+            echo "The installer and its checksum are missing from the build artifact"
+            exit 1
+          fi
+          assets=(release/voise.exe "$installer" "$installer.sha256")
           if [ -f "$notes" ]; then
-            gh release create "$TAG" release/voise.exe --title "Voise Stable ${version}" --notes-file "$notes" --latest
+            gh release create "$TAG" "${assets[@]}" --title "Voise Stable ${version}" --notes-file "$notes" --latest
           else
-            gh release create "$TAG" release/voise.exe --title "Voise Stable ${version}" --generate-notes --latest
+            gh release create "$TAG" "${assets[@]}" --title "Voise Stable ${version}" --generate-notes --latest
           fi
 
   windows-test:

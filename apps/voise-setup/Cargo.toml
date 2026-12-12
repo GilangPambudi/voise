@@ -1,0 +1,43 @@
+[package]
+name = "voise-setup"
+description = "Voise's Windows installer and uninstaller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "voise-setup"
+path = "src/main.rs"
+
+[[bin]]
+name = "voise-uninstall"
+path = "src/bin/uninstall.rs"
+
+[[bin]]
+name = "voise-pack"
+path = "src/bin/pack.rs"
+
+[dependencies]
+flate2 = "1"
+
+[build-dependencies]
+winresource.workspace = true
+ico.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_RestartManager",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -6,6 +6,7 @@ members = [
     "crates/voise-audio",
     "crates/voise-ui",
     "apps/voise",
+    "apps/voise-setup",
     "tools/voise-bench",
 ]
 

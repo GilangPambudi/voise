@@ -81,6 +81,7 @@ The audio runs on dedicated threads (capture, DSP, render) connected by lock-fre
 | `crates/voise-audio` | WASAPI (Windows) and PipeWire (Linux) capture/render, engine runner, hot-plug, diagnostics |
 | `crates/voise-ui` | `egui` interface, design tokens, widgets, views |
 | `apps/voise` | The desktop app: window, tray, global hotkeys |
+| `apps/voise-setup` | Windows installer, uninstaller and the packer that builds `VoiseSetup-<version>.exe` |
 | `tools/voise-bench` | Identical-input comparison and auto-tuning tool (playback/record part is Windows only) |
 | `packaging/arch` | `PKGBUILD` for Arch Linux and CachyOS |
 
@@ -88,10 +89,11 @@ The Voicemod measurements above were made on Windows. Linux support is newer and
 
 ## Getting started
 
-1. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) and set `CABLE Input` and `CABLE Output` to 48 kHz in the Windows sound settings.
-2. Download `voise.exe` from the [latest release](https://github.com/GilangPambudi/voise/releases/latest). Newer development builds are attached to each successful [CI run](https://github.com/GilangPambudi/voise/actions/workflows/ci.yml) (artifact `voise-windows-x64-<commit>`, GitHub login needed).
-3. Start Voise, pick your microphone, and keep the Clean mic preset.
-4. In Discord, Zoom, OBS or a game, choose `CABLE Output (VB-Audio Virtual Cable)` as the input device and turn off that app's own noise suppression.
+1. Download `VoiseSetup-<version>.exe` from the [latest release](https://github.com/GilangPambudi/voise/releases/latest) and run it. It installs for your Windows account only (no administrator rights), into `%LOCALAPPDATA%\Programs\Voise` unless you pick another folder, with a Start menu shortcut, an optional desktop shortcut and an entry in Windows Settings under Installed apps. A folder that needs administrator rights, such as Program Files, makes setup ask Windows for permission and install for all users. The `.sha256` file next to it lets you check the download. Updating is the same: run a newer setup over the old one. Uninstalling keeps your Voise settings unless you tick the box to delete them.
+2. Voise needs a virtual audio device so Discord and games can hear it. If [VB-CABLE](https://vb-audio.com/Cable/) is not on the PC, setup offers to install it (ticked by default, and you can untick it). VB-CABLE is donationware by VB-Audio Software: setup downloads it from vb-audio.com and runs VB-Audio's own setup in its own window, and nothing of it is bundled with Voise. If you find it useful, support VB-Audio at [vb-audio.com/Cable](https://vb-audio.com/Cable/). A restart may be needed afterwards. Then set `CABLE Input` and `CABLE Output` to 48 kHz in the Windows sound settings.
+3. Prefer no installer? Download the portable `voise.exe` from the same release and install VB-CABLE yourself. Newer development builds are attached to each successful [CI run](https://github.com/GilangPambudi/voise/actions/workflows/ci.yml) (artifact `voise-windows-x64-<commit>`, GitHub login needed).
+4. Start Voise, pick your microphone, and keep the Clean mic preset.
+5. In Discord, Zoom, OBS or a game, choose `CABLE Output (VB-Audio Virtual Cable)` as the input device and turn off that app's own noise suppression.
 
 More detail: [docs/SETUP_WINDOWS.md](docs/SETUP_WINDOWS.md).
 
