@@ -786,11 +786,7 @@ fn install_vbcable_in(work: &Path, cancel: &AtomicBool, report: &dyn Fn(&str, u3
         CABLE_MAX_BYTES,
         cancel,
         &|done, total| {
-            let permille = if total == 0 {
-                0
-            } else {
-                (done * 600 / total) as u32
-            };
+            let permille = (done * 600).checked_div(total).unwrap_or(0) as u32;
             report("Downloading VB-CABLE from vb-audio.com", permille);
         },
     );

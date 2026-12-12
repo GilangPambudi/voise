@@ -164,6 +164,7 @@ pub trait Handler {
 
 pub struct Ui<'a> {
     hwnd: HWND,
+    #[allow(clippy::vec_box)]
     pages: &'a RefCell<Vec<Box<Built>>>,
     data: isize,
 }
@@ -216,6 +217,7 @@ impl Ui<'_> {
 
 struct Context<'a> {
     handler: RefCell<&'a mut dyn Handler>,
+    #[allow(clippy::vec_box)]
     pages: RefCell<Vec<Box<Built>>>,
     busy: Cell<bool>,
 }
