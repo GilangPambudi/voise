@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     ),
                     vec2(col_w, CELL_H),
                 );
-                let resp = ui.interact(cell, ui.id().with(("voice_cell", index)), Sense::click());
+                let resp = ui.interact(cell, ui.scope_id().with(("voice_cell", index)), Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }

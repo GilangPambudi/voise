@@ -210,18 +210,18 @@ fn voice_action_row(ui: &mut Ui, state: &mut UiState, voice: VoiceId) {
     let clear_resp = has_clear.then(|| {
         ui.interact(
             clear_rect,
-            ui.id().with(("voice_shortcut_clear", voice)),
+            ui.scope_id().with(("voice_shortcut_clear", voice)),
             Sense::click(),
         )
     });
     let chip_resp = ui.interact(
         chip_rect,
-        ui.id().with(("voice_shortcut_chip", voice)),
+        ui.scope_id().with(("voice_shortcut_chip", voice)),
         Sense::click(),
     );
     let reset_resp = ui.interact(
         reset_rect,
-        ui.id().with(("voice_reset", voice)),
+        ui.scope_id().with(("voice_reset", voice)),
         Sense::click(),
     );
 
