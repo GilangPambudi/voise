@@ -1,5 +1,5 @@
 pkgname=voise-git
-pkgver=4.0.0
+pkgver=5.0.0
 pkgrel=1
 pkgdesc="Voice Without Noise: native real-time microphone noise suppression with a PipeWire virtual mic"
 arch=('x86_64')
@@ -16,7 +16,7 @@ options=('!lto')
 
 pkgver() {
   cd voise
-  printf "4.0.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf "5.0.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
