@@ -26,6 +26,7 @@ pub enum HostUiSync {
     ForceQuit,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum UiOutboundAction {
     Engine(EngineCommand),
     SaveConfig(VoiseConfig),
@@ -44,6 +45,7 @@ pub enum AppTab {
     General,
     Shortcuts,
     Soundboard,
+    Voices,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +91,7 @@ pub struct UiState {
     pub hear_myself: bool,
     pub recording_action: Option<ShortcutAction>,
     pub recording_sound: Option<String>,
+    pub recording_voice: Option<VoiceId>,
     pub soundboard: SoundboardState,
     pub shortcut_conflict_notice: Option<String>,
     pub meter_peak_hold: f32,
@@ -132,6 +135,7 @@ impl UiState {
             hear_myself: false,
             recording_action: None,
             recording_sound: None,
+            recording_voice: None,
             soundboard: SoundboardState::default(),
             shortcut_conflict_notice: None,
             meter_peak_hold: 0.0,
@@ -146,6 +150,7 @@ impl UiState {
         if self.active_tab != tab {
             self.set_recording_action(None);
             self.set_recording_sound(None);
+            self.set_recording_voice(None);
             self.active_tab = tab;
             self.content_anim_start = Instant::now();
         }
@@ -220,13 +225,29 @@ impl UiState {
     }
 
     pub fn is_recording_shortcut(&self) -> bool {
-        self.recording_action.is_some() || self.recording_sound.is_some()
+        self.recording_action.is_some()
+            || self.recording_sound.is_some()
+            || self.recording_voice.is_some()
+    }
+
+    pub fn set_recording_voice(&mut self, voice: Option<VoiceId>) {
+        let was_recording = self.is_recording_shortcut();
+        if voice.is_some() {
+            self.recording_action = None;
+            self.recording_sound = None;
+        }
+        self.recording_voice = voice;
+        let now_recording = self.is_recording_shortcut();
+        if was_recording != now_recording {
+            self.send_action(UiOutboundAction::SetRecordingShortcut(now_recording));
+        }
     }
 
     pub fn set_recording_action(&mut self, action: Option<ShortcutAction>) {
         let was_recording = self.is_recording_shortcut();
         if action.is_some() {
             self.recording_sound = None;
+            self.recording_voice = None;
         }
         self.recording_action = action;
         let now_recording = self.is_recording_shortcut();
@@ -239,6 +260,7 @@ impl UiState {
         let was_recording = self.is_recording_shortcut();
         if sound_id.is_some() {
             self.recording_action = None;
+            self.recording_voice = None;
         }
         self.recording_sound = sound_id;
         let now_recording = self.is_recording_shortcut();
@@ -261,6 +283,59 @@ impl UiState {
     }
 
     pub fn apply_recorded_combo(&mut self, combo: KeyCombo) {
+        if let Some(voice) = self.recording_voice {
+            let displaced_action = self.config.shortcuts.action_with_combo(combo);
+            let displaced_sound = self
+                .config
+                .shortcuts
+                .sound_with_combo(combo)
+                .map(str::to_owned);
+            let displaced_voice = self
+                .config
+                .shortcuts
+                .voice_with_combo(combo)
+                .filter(|other| *other != voice);
+            self.config.shortcuts.set_voice_binding(voice, combo);
+            self.shortcut_conflict_notice = if let Some(action) = displaced_action {
+                Some(format!(
+                    "{} was reassigned from {} to {}.",
+                    combo.display_string(),
+                    action.display_label(),
+                    voice.display_name()
+                ))
+            } else if let Some(other) = displaced_voice {
+                Some(format!(
+                    "{} was reassigned from {} to {}.",
+                    combo.display_string(),
+                    other.display_name(),
+                    voice.display_name()
+                ))
+            } else {
+                displaced_sound.map(|other| {
+                    let name = self
+                        .config
+                        .soundboard
+                        .iter()
+                        .find(|entry| entry.id == other)
+                        .map_or("a sound", |entry| entry.name.as_str());
+                    format!(
+                        "{} was reassigned from {} to {}.",
+                        combo.display_string(),
+                        name,
+                        voice.display_name()
+                    )
+                })
+            };
+            if displaced_action == Some(ShortcutAction::PushToTalk) {
+                self.send_engine(EngineCommand::SetPushToTalkMode {
+                    enabled: self.config.shortcuts.ptt_combo().is_some(),
+                    release_delay_ms: self.config.shortcuts.ptt_release_delay_ms,
+                });
+            }
+            self.set_recording_voice(None);
+            self.mark_config_dirty();
+            return;
+        }
         if let Some(sound_id) = self.recording_sound.clone() {
             let displaced_action = self.config.shortcuts.action_with_combo(combo);
             let displaced_sound = self

@@ -151,6 +151,7 @@ impl VoiseUiApp {
 
         let static_title = match self.state.active_tab {
             AppTab::Soundboard => Some("Soundboard"),
+            AppTab::Voices => Some("Voices"),
             AppTab::Audio | AppTab::General | AppTab::Shortcuts => None,
         };
         if let Some(title) = static_title {
@@ -416,6 +417,9 @@ impl eframe::App for VoiseUiApp {
                                             }
                                             AppTab::Soundboard => {
                                                 views::soundboard::show(ui, &mut self.state);
+                                            }
+                                            AppTab::Voices => {
+                                                views::voices::show(ui, &mut self.state);
                                             }
                                         }
                                     });

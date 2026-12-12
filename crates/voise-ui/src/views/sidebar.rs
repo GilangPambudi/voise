@@ -1,5 +1,5 @@
 use crate::anim::{SLIDE_SECS, ease_out_cubic, eased_value};
-use crate::icons::{draw_gear, draw_keyboard, draw_mic, draw_sliders, draw_waveform};
+use crate::icons::{draw_gear, draw_keyboard, draw_mic, draw_sparkle, draw_waveform};
 use crate::state::{AppTab, UiState};
 use egui::{Color32, CornerRadius, CursorIcon, Frame, Margin, Panel, Rect, Sense, Ui, pos2, vec2};
 
@@ -41,17 +41,17 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     rect: Rect::from_min_size(pos2(left_x, top_y), vec2(btn_size, btn_size)),
                 },
                 NavItem {
+                    id: "nav_voices",
+                    tab: Some(AppTab::Voices),
+                    tooltip: "Voices",
+                    draw_icon: draw_sparkle,
+                    rect: Rect::from_min_size(pos2(left_x, top_y + step), vec2(btn_size, btn_size)),
+                },
+                NavItem {
                     id: "nav_soundboard",
                     tab: Some(AppTab::Soundboard),
                     tooltip: "Soundboard",
                     draw_icon: draw_waveform,
-                    rect: Rect::from_min_size(pos2(left_x, top_y + step), vec2(btn_size, btn_size)),
-                },
-                NavItem {
-                    id: "nav_voicelab",
-                    tab: None,
-                    tooltip: "Voice lab, coming later",
-                    draw_icon: draw_sliders,
                     rect: Rect::from_min_size(
                         pos2(left_x, top_y + step * 2.0),
                         vec2(btn_size, btn_size),

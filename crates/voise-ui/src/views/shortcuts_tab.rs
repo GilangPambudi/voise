@@ -10,7 +10,7 @@ use egui::{
     Ui, pos2, vec2,
 };
 use std::sync::Arc;
-use voise_core::{EngineCommand, KeyCode, KeyCombo, ModifierMask, ShortcutAction};
+use voise_core::{EngineCommand, KeyCode, KeyCombo, ModifierMask, ShortcutAction, VoiceId};
 
 const ROW_H: f32 = 52.0;
 const CHIP_W: f32 = 132.0;
@@ -136,6 +136,7 @@ pub fn poll_in_window_key_fallback(ui: &Ui, state: &mut UiState) {
     if cancel {
         state.set_recording_action(None);
         state.set_recording_sound(None);
+        state.set_recording_voice(None);
     } else if let Some(combo) = captured {
         state.apply_recorded_combo(combo);
     }
@@ -147,6 +148,7 @@ fn action_subtitle(action: ShortcutAction, ptt_delay_ms: u32) -> Option<String> 
         ShortcutAction::SwitchDenoiser => Some("RNNoise <-> DeepFilterNet3".to_owned()),
         ShortcutAction::PushToTalk => Some(format!("Hold to talk · {ptt_delay_ms} ms release")),
         ShortcutAction::StopAllSounds => Some("Stops every sound that is playing".to_owned()),
+        ShortcutAction::SwapVoice => Some("Clean mic <-> last voice".to_owned()),
         _ => None,
     }
 }
@@ -285,6 +287,58 @@ fn sound_shortcut_row(ui: &mut Ui, state: &mut UiState, index: usize) {
     }
 }
 
+fn voice_shortcut_row(ui: &mut Ui, state: &mut UiState, voice: VoiceId) {
+    let tokens = state.tokens;
+    let bound = state
+        .config
+        .shortcuts
+        .voice_bindings
+        .get(&voice)
+        .map(|c| c.display_string());
+    let is_recording = state.recording_voice == Some(voice);
+
+    let (row_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let chip_rect = Rect::from_min_size(
+        pos2(row_rect.right() - CHIP_W, row_rect.center().y - CHIP_H * 0.5),
+        vec2(CHIP_W, CHIP_H),
+    );
+    let text_w = (row_rect.width() - CHIP_W - 12.0).max(40.0);
+
+    let title = truncated_galley(
+        ui,
+        voice.shortcut_label().to_owned(),
+        font_medium(13.0),
+        tokens.fg,
+        text_w,
+    );
+    let title_h = title.size().y;
+    ui.painter().galley(
+        pos2(row_rect.left(), row_rect.center().y - title_h * 0.5),
+        title,
+        tokens.fg,
+    );
+
+    let chip_id = ui.scope_id().with("voice_chip").with(voice);
+    match keybind_chip(
+        ui,
+        &tokens,
+        chip_rect,
+        chip_id,
+        bound.as_deref(),
+        is_recording,
+        false,
+    ) {
+        KeybindAction::None => {}
+        KeybindAction::StartRecording => state.set_recording_voice(Some(voice)),
+        KeybindAction::CancelRecording => state.set_recording_voice(None),
+        KeybindAction::Clear => {
+            state.config.shortcuts.clear_voice_binding(voice);
+            state.shortcut_conflict_notice = None;
+            state.mark_config_dirty();
+        }
+    }
+}
+
 fn truncated_galley(
     ui: &Ui,
     text: String,
@@ -320,11 +374,13 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
             if ghost_button_styled(ui, &tokens, "Clear all", true) {
                 state.set_recording_action(None);
                 state.set_recording_sound(None);
+                state.set_recording_voice(None);
                 state.shortcut_conflict_notice = None;
                 if state.shortcuts_sub_tab == ShortcutsSubTab::MyShortcuts {
                     state.config.shortcuts.clear_all_sounds();
                 } else {
                     state.config.shortcuts.clear_all();
+                    state.config.shortcuts.voice_bindings.clear();
                     state.send_engine(EngineCommand::SetPushToTalkMode {
                         enabled: false,
                         release_delay_ms: state.config.shortcuts.ptt_release_delay_ms,
@@ -429,6 +485,42 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
 
                 row_divider(ui, &tokens, inner_w);
                 shortcut_row(ui, state, ShortcutAction::StopAllSounds, false);
+
+                row_divider(ui, &tokens, inner_w);
+                shortcut_row(ui, state, ShortcutAction::SwapVoice, false);
+            });
+        },
+    );
+
+    ui.add_space(14.0);
+    two_column_row(
+        ui,
+        state,
+        14.0,
+        |ui, state, col_w| {
+            shortcut_card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 28.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (idx, &voice) in VoiceId::ALL[..5].iter().enumerate() {
+                    if idx > 0 {
+                        row_divider(ui, &tokens, inner_w);
+                    }
+                    voice_shortcut_row(ui, state, voice);
+                }
+            });
+        },
+        |ui, state, col_w| {
+            shortcut_card_frame(&tokens).show(ui, |ui| {
+                let inner_w = (col_w - 28.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (idx, &voice) in VoiceId::ALL[5..].iter().enumerate() {
+                    if idx > 0 {
+                        row_divider(ui, &tokens, inner_w);
+                    }
+                    voice_shortcut_row(ui, state, voice);
+                }
             });
         },
     );

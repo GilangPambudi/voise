@@ -9,3 +9,4 @@ pub mod shortcuts_tab;
 pub mod sidebar;
 pub mod soundboard;
 pub mod titlebar;
+pub mod voices;

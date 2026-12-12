@@ -1,9 +1,14 @@
 use crate::anim::eased_value;
-use crate::icons::{draw_headphones, draw_mic, draw_mic_off, draw_plus, draw_power, draw_stop};
+use crate::icons::{
+    draw_headphones, draw_mic_off, draw_plus, draw_power, draw_stop, draw_voice_icon,
+};
 use crate::state::{AppTab, UiState};
 use crate::theme::font_medium;
 use crate::views::soundboard::spawn_sound_picker;
-use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use crate::views::voices::select_voice;
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use voise_core::EngineCommand;
 
 pub const DOCK_HEIGHT: f32 = 118.0;
@@ -117,15 +122,20 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     let pwr_hovered = pwr_resp.hovered();
     pwr_resp.on_hover_text("Turn processing on or off");
 
-    let mute_resp = ui.interact(mute_rect, ui.scope_id().with("dock_mute"), Sense::click());
-    if mute_resp.hovered() {
+    let voice_resp = ui.interact(mute_rect, ui.scope_id().with("dock_voice"), Sense::click());
+    if voice_resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    if mute_resp.clicked() {
-        state.muted = !state.muted;
-        state.send_engine(EngineCommand::SetMuted(state.muted));
+    let swap_target = state.config.swap_voice_target();
+    if voice_resp.clicked() {
+        select_voice(state, swap_target);
     }
-    mute_resp.on_hover_text("Mute or unmute mic");
+    let voice_hovered = voice_resp.hovered();
+    let voice_alpha = ui.ctx().animate_bool_with_time(
+        ui.scope_id().with("dock_voice_bubble"),
+        voice_hovered,
+        0.15,
+    );
 
     let hear_resp = ui.interact(hear_rect, ui.scope_id().with("dock_hear"), Sense::click());
     if hear_resp.hovered() {
@@ -229,22 +239,43 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
         2.0,
     );
 
+    let active_voice = state.config.active_voice;
+    let (voice_bg, voice_fg) = if active_voice.is_clean() {
+        (
+            if voice_hovered {
+                tokens.surface_hover
+            } else {
+                tokens.surface_2
+            },
+            tokens.fg,
+        )
+    } else {
+        (
+            if voice_hovered {
+                tokens.accent.gamma_multiply(0.88)
+            } else {
+                tokens.accent
+            },
+            tokens.accent_fg,
+        )
+    };
+    painter.circle_filled(mute_rect.center(), 22.0, voice_bg);
+    draw_voice_icon(
+        painter,
+        active_voice,
+        Rect::from_center_size(mute_rect.center(), vec2(20.0, 20.0)),
+        voice_fg,
+        2.0,
+    );
     if state.muted {
-        painter.circle_filled(mute_rect.center(), 22.0, tokens.red_soft);
-        painter.circle_stroke(mute_rect.center(), 21.5, Stroke::new(1.5, tokens.red));
+        let badge = pos2(mute_rect.right() - 6.0, mute_rect.top() + 6.0);
+        painter.circle_filled(badge, 10.0, tokens.surface);
+        painter.circle_filled(badge, 8.0, tokens.red);
         draw_mic_off(
             painter,
-            Rect::from_center_size(mute_rect.center(), vec2(19.0, 19.0)),
-            tokens.red,
-            2.0,
-        );
-    } else {
-        painter.circle_filled(mute_rect.center(), 22.0, tokens.accent);
-        draw_mic(
-            painter,
-            Rect::from_center_size(mute_rect.center(), vec2(19.0, 19.0)),
-            tokens.accent_fg,
-            2.0,
+            Rect::from_center_size(badge, vec2(11.0, 11.0)),
+            Color32::WHITE,
+            1.6,
         );
     }
 
@@ -275,14 +306,14 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     let status_text = if !state.config.engine_power {
         "Off · Raw mic goes straight through".to_owned()
     } else if state.muted {
-        "Muted".to_owned()
+        format!("Muted · {}", active_voice.display_name())
     } else {
         let denoiser = if state.config.noise_reduction_enabled {
             state.config.denoiser_engine.display_name()
         } else {
             "No noise reduction"
         };
-        let mut text = format!("On · {denoiser}");
+        let mut text = format!("Live · {} · {denoiser}", active_voice.display_name());
         if state.hear_myself {
             text.push_str(" · Hearing myself");
         }
@@ -306,4 +337,47 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
         font_medium(13.0),
         tokens.muted,
     );
+
+    if voice_alpha > 0.0 {
+        let label = format!("Swap to {}", swap_target.display_name());
+        let galley = painter.layout_no_wrap(label, font_medium(12.0), tokens.fg);
+        let bubble_w = 4.0 + 24.0 + 8.0 + galley.size().x + 10.0;
+        let bubble_h = 32.0;
+        let lift = 4.0 * (1.0 - voice_alpha);
+        let bubble = Rect::from_min_size(
+            pos2(
+                mute_rect.center().x - bubble_w * 0.5,
+                mute_rect.top() - 14.0 - bubble_h + lift,
+            ),
+            vec2(bubble_w, bubble_h),
+        );
+        let radius = CornerRadius::same(16);
+        let mut shadow = tokens.dock_shadow;
+        shadow.color = shadow.color.gamma_multiply(voice_alpha);
+        painter.add(shadow.as_shape(bubble, radius));
+        painter.rect_filled(bubble, radius, tokens.surface.gamma_multiply(voice_alpha));
+        painter.rect_stroke(
+            bubble,
+            radius,
+            Stroke::new(1.0, tokens.border.gamma_multiply(voice_alpha)),
+            StrokeKind::Inside,
+        );
+        let mini = pos2(bubble.left() + 4.0 + 12.0, bubble.center().y);
+        painter.circle_filled(mini, 12.0, tokens.surface_2.gamma_multiply(voice_alpha));
+        draw_voice_icon(
+            painter,
+            swap_target,
+            Rect::from_center_size(mini, vec2(14.0, 14.0)),
+            tokens.fg.gamma_multiply(voice_alpha),
+            1.8,
+        );
+        painter.galley(
+            pos2(
+                bubble.left() + 4.0 + 24.0 + 8.0,
+                bubble.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            tokens.fg.gamma_multiply(voice_alpha),
+        );
+    }
 }

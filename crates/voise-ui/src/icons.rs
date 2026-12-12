@@ -1,4 +1,5 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use voise_core::VoiceId;
 
 fn pt(rect: Rect, x: f32, y: f32) -> Pos2 {
     pos2(
@@ -217,5 +218,186 @@ pub fn draw_gear(painter: &Painter, rect: Rect, color: Color32, stroke_width: f3
         let p1 = pt(rect, 12.0 + 6.4 * angle.cos(), 12.0 + 6.4 * angle.sin());
         let p2 = pt(rect, 12.0 + 9.4 * angle.cos(), 12.0 + 9.4 * angle.sin());
         painter.line_segment([p1, p2], stroke);
+    }
+}
+
+fn poly(painter: &Painter, rect: Rect, points: &[(f32, f32)], stroke: Stroke) {
+    let pts: Vec<Pos2> = points.iter().map(|&(x, y)| pt(rect, x, y)).collect();
+    painter.line(pts, stroke);
+}
+
+fn half_ellipse(rect: Rect, cx: f32, cy: f32, rx: f32, ry: f32, steps: usize) -> Vec<Pos2> {
+    let n = steps.max(2);
+    (0..=n)
+        .map(|i| {
+            let t = std::f32::consts::PI * i as f32 / n as f32;
+            pt(rect, cx - rx * t.cos(), cy - ry * t.sin())
+        })
+        .collect()
+}
+
+pub fn draw_sparkle(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    poly(
+        painter,
+        rect,
+        &[
+            (12.0, 3.0),
+            (13.8, 7.2),
+            (18.0, 9.0),
+            (13.8, 10.8),
+            (12.0, 15.0),
+            (10.2, 10.8),
+            (6.0, 9.0),
+            (10.2, 7.2),
+            (12.0, 3.0),
+        ],
+        stroke,
+    );
+    poly(
+        painter,
+        rect,
+        &[
+            (19.0, 15.0),
+            (19.8, 16.7),
+            (21.5, 17.5),
+            (19.8, 18.3),
+            (19.0, 20.0),
+            (18.2, 18.3),
+            (16.5, 17.5),
+            (18.2, 16.7),
+            (19.0, 15.0),
+        ],
+        stroke,
+    );
+}
+
+pub fn draw_arrow_down(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line_segment([pt(rect, 12.0, 4.0), pt(rect, 12.0, 18.0)], stroke);
+    poly(painter, rect, &[(6.0, 12.0), (12.0, 18.0), (18.0, 12.0)], stroke);
+}
+
+pub fn draw_arrow_up(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line_segment([pt(rect, 12.0, 20.0), pt(rect, 12.0, 6.0)], stroke);
+    poly(painter, rect, &[(6.0, 12.0), (12.0, 6.0), (18.0, 12.0)], stroke);
+}
+
+pub fn draw_robot(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    let body = Rect::from_min_max(pt(rect, 5.0, 8.0), pt(rect, 19.0, 19.0));
+    let r = (rect.width() * 2.0 / 24.0).round().clamp(1.0, 255.0) as u8;
+    painter.rect_stroke(body, CornerRadius::same(r), stroke, StrokeKind::Middle);
+    painter.line_segment([pt(rect, 12.0, 4.0), pt(rect, 12.0, 8.0)], stroke);
+    let dot_r = (stroke_width * 0.6).max(0.9);
+    painter.circle_filled(pt(rect, 9.0, 13.0), dot_r, color);
+    painter.circle_filled(pt(rect, 15.0, 13.0), dot_r, color);
+    painter.line_segment([pt(rect, 9.0, 16.0), pt(rect, 15.0, 16.0)], stroke);
+}
+
+pub fn draw_alien(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    poly(
+        painter,
+        rect,
+        &[
+            (12.0, 3.0),
+            (16.5, 4.6),
+            (19.4, 8.0),
+            (20.0, 10.5),
+            (18.5, 14.5),
+            (15.5, 18.5),
+            (12.0, 21.0),
+            (8.5, 18.5),
+            (5.5, 14.5),
+            (4.0, 10.5),
+            (4.6, 8.0),
+            (7.5, 4.6),
+            (12.0, 3.0),
+        ],
+        stroke,
+    );
+    painter.line_segment([pt(rect, 8.0, 11.0), pt(rect, 11.0, 12.5)], stroke);
+    painter.line_segment([pt(rect, 16.0, 11.0), pt(rect, 13.0, 12.5)], stroke);
+}
+
+pub fn draw_radio(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    let body = Rect::from_min_max(pt(rect, 7.0, 7.0), pt(rect, 17.0, 21.0));
+    let r = (rect.width() * 2.0 / 24.0).round().clamp(1.0, 255.0) as u8;
+    painter.rect_stroke(body, CornerRadius::same(r), stroke, StrokeKind::Middle);
+    painter.line_segment([pt(rect, 10.0, 7.0), pt(rect, 10.0, 3.0)], stroke);
+    painter.line_segment([pt(rect, 10.0, 11.0), pt(rect, 14.0, 11.0)], stroke);
+    painter.line_segment([pt(rect, 10.0, 14.0), pt(rect, 14.0, 14.0)], stroke);
+}
+
+pub fn draw_phone(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    poly(
+        painter,
+        rect,
+        &[
+            (5.0, 4.0),
+            (9.0, 4.0),
+            (11.0, 9.0),
+            (8.5, 10.5),
+            (9.5, 12.7),
+            (11.3, 14.5),
+            (13.5, 15.5),
+            (15.0, 13.0),
+            (20.0, 15.0),
+            (20.0, 19.0),
+            (18.0, 21.0),
+            (14.0, 20.2),
+            (9.0, 17.5),
+            (5.5, 13.5),
+            (3.2, 9.0),
+            (3.0, 6.0),
+            (5.0, 4.0),
+        ],
+        stroke,
+    );
+}
+
+pub fn draw_cave(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line(half_ellipse(rect, 12.0, 20.0, 9.0, 14.0, 20), stroke);
+    painter.line(half_ellipse(rect, 12.0, 20.0, 3.0, 7.0, 12), stroke);
+}
+
+pub fn draw_echo(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line_segment([pt(rect, 4.0, 12.0), pt(rect, 6.0, 12.0)], stroke);
+    painter.line_segment([pt(rect, 8.0, 9.0), pt(rect, 8.0, 15.0)], stroke);
+    painter.line_segment([pt(rect, 12.0, 6.0), pt(rect, 12.0, 18.0)], stroke);
+    painter.line_segment([pt(rect, 16.0, 9.0), pt(rect, 16.0, 15.0)], stroke);
+    painter.circle_filled(pt(rect, 20.0, 12.0), (stroke_width * 0.5).max(0.8), color);
+}
+
+pub fn draw_reset(painter: &Painter, rect: Rect, color: Color32, stroke_width: f32) {
+    let stroke = Stroke::new(stroke_width, color);
+    painter.line(arc_points(rect, 12.0, 12.0, 9.0, 180.0, -131.8, 24), stroke);
+    painter.line_segment([pt(rect, 6.0, 5.3), pt(rect, 3.0, 8.0)], stroke);
+    poly(painter, rect, &[(3.0, 3.0), (3.0, 8.0), (8.0, 8.0)], stroke);
+}
+
+pub fn draw_voice_icon(
+    painter: &Painter,
+    voice: VoiceId,
+    rect: Rect,
+    color: Color32,
+    stroke_width: f32,
+) {
+    match voice {
+        VoiceId::Clean => draw_mic(painter, rect, color, stroke_width),
+        VoiceId::Deep => draw_arrow_down(painter, rect, color, stroke_width),
+        VoiceId::Chipmunk => draw_arrow_up(painter, rect, color, stroke_width),
+        VoiceId::Robot => draw_robot(painter, rect, color, stroke_width),
+        VoiceId::Alien => draw_alien(painter, rect, color, stroke_width),
+        VoiceId::Radio => draw_radio(painter, rect, color, stroke_width),
+        VoiceId::Telephone => draw_phone(painter, rect, color, stroke_width),
+        VoiceId::Cave => draw_cave(painter, rect, color, stroke_width),
+        VoiceId::Echo => draw_echo(painter, rect, color, stroke_width),
     }
 }
