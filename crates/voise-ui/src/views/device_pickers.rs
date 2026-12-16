@@ -121,6 +121,7 @@ pub fn input_meter(ui: &mut Ui, state: &mut UiState, width: f32) {
 
     let snap = state.telemetry.snapshot();
     let level = snap.input_peak.max(snap.input_rms);
+    let shown_muted = state.shown_muted();
 
     ui.allocate_ui_with_layout(
         vec2(width, 18.0),
@@ -132,7 +133,7 @@ pub fn input_meter(ui: &mut Ui, state: &mut UiState, width: f32) {
                 level,
                 &mut state.meter_peak_hold,
                 dt_secs,
-                state.shown_muted(),
+                shown_muted,
             );
         },
     );
