@@ -13,6 +13,7 @@ pub enum EngineCommand {
     SetMuteSoundCues(bool),
     SetGuardDefaultOutput(bool),
     SetPushToTalkActive(bool),
+    SetPttOverridesMute(bool),
     SetPushToTalkMode {
         enabled: bool,
         release_delay_ms: u32,

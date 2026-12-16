@@ -393,6 +393,21 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     state.mark_config_dirty();
                 }
 
+                subtle_divider(ui, &tokens, inner_w);
+
+                if toggle_row(
+                    ui,
+                    &tokens,
+                    "Push to talk works while muted",
+                    "Holding the push-to-talk key lets your voice through even when muted. Let go and you are muted again, with no mute cue.",
+                    &mut state.config.ptt_overrides_mute,
+                ) {
+                    state.send_engine(EngineCommand::SetPttOverridesMute(
+                        state.config.ptt_overrides_mute,
+                    ));
+                    state.mark_config_dirty();
+                }
+
                 if cfg!(target_os = "windows") {
                     subtle_divider(ui, &tokens, inner_w);
 

@@ -54,6 +54,7 @@ pub struct VoicePipeline {
     muted: bool,
     ptt_mode_enabled: bool,
     ptt_active: bool,
+    ptt_overrides_mute: bool,
     ptt_release_delay_ms: u32,
     ptt_hold_frames_remaining: u32,
     active_preset: PresetId,
@@ -92,6 +93,7 @@ impl VoicePipeline {
             muted: false,
             ptt_mode_enabled: false,
             ptt_active: false,
+            ptt_overrides_mute: cfg.ptt_overrides_mute,
             ptt_release_delay_ms: 0,
             ptt_hold_frames_remaining: 0,
             active_preset: cfg.active_preset,
@@ -154,9 +156,12 @@ impl VoicePipeline {
     }
 
     fn is_effectively_muted(&self) -> bool {
-        let ptt_allows =
-            !self.ptt_mode_enabled || self.ptt_active || self.ptt_hold_frames_remaining > 0;
-        self.muted || !ptt_allows
+        let ptt_held =
+            self.ptt_mode_enabled && (self.ptt_active || self.ptt_hold_frames_remaining > 0);
+        if ptt_held && self.ptt_overrides_mute {
+            return false;
+        }
+        self.muted || (self.ptt_mode_enabled && !ptt_held)
     }
 
     pub fn apply_command(&mut self, cmd: &EngineCommand) {
@@ -178,6 +183,10 @@ impl VoicePipeline {
                     }
                     self.ptt_active = false;
                 }
+                self.mixer.set_muted(self.is_effectively_muted());
+            }
+            EngineCommand::SetPttOverridesMute(enabled) => {
+                self.ptt_overrides_mute = *enabled;
                 self.mixer.set_muted(self.is_effectively_muted());
             }
             EngineCommand::SetPushToTalkMode {
@@ -542,5 +551,61 @@ mod tests {
         assert!(tel.snapshot().input_rms > 0.3);
         pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
         assert_eq!(tel.snapshot().input_rms, 0.0);
+    }
+
+    fn muted_ptt_pipeline(overrides: bool) -> VoicePipeline {
+        let cfg = VoiseConfig {
+            engine_power: false,
+            ptt_overrides_mute: overrides,
+            mixer: MixerGains {
+                mic_input: 100.0,
+                ..MixerGains::default()
+            },
+            ..VoiseConfig::default()
+        };
+        let mut pipeline = VoicePipeline::new(&cfg);
+        pipeline.apply_command(&EngineCommand::SetPushToTalkMode {
+            enabled: true,
+            release_delay_ms: 0,
+        });
+        pipeline.apply_command(&EngineCommand::SetMuted(true));
+        pipeline
+    }
+
+    #[test]
+    fn push_to_talk_passes_through_mute_while_held_and_mute_returns_on_release() {
+        let mut pipeline = muted_ptt_pipeline(true);
+        let tel = AtomicTelemetry::new();
+        let input = [0.4_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_v = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_m = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert_eq!(tel.snapshot().input_rms, 0.0);
+
+        pipeline.apply_command(&EngineCommand::SetPushToTalkActive(true));
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert!(tel.snapshot().input_rms > 0.3);
+
+        pipeline.apply_command(&EngineCommand::SetPushToTalkActive(false));
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert_eq!(tel.snapshot().input_rms, 0.0);
+    }
+
+    #[test]
+    fn mute_wins_over_push_to_talk_when_override_is_off() {
+        let mut pipeline = muted_ptt_pipeline(false);
+        let tel = AtomicTelemetry::new();
+        let input = [0.4_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_v = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+        let mut out_m = [0.0_f32; INTERNAL_FRAME_SAMPLES];
+
+        pipeline.apply_command(&EngineCommand::SetPushToTalkActive(true));
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert_eq!(tel.snapshot().input_rms, 0.0);
+
+        pipeline.apply_command(&EngineCommand::SetPttOverridesMute(true));
+        pipeline.process_frame(&input, None, &mut out_v, &mut out_m, &tel);
+        assert!(tel.snapshot().input_rms > 0.3);
     }
 }
