@@ -3,11 +3,12 @@
 mod hotkeys;
 mod icons;
 mod memory;
+mod overlay;
 mod pixel_v;
 mod startup;
 mod tray;
 
-use crossbeam_channel::{Receiver, Sender, select, tick};
+use crossbeam_channel::{Receiver, Sender, never, select, tick};
 use directories::ProjectDirs;
 use hotkeys::{HotkeyEvent, HotkeyListener};
 use log::{LevelFilter, error, info, warn};
@@ -21,6 +22,8 @@ use std::time::{Duration, Instant};
 
 const QUIT_UI_GRACE: Duration = Duration::from_secs(2);
 const QUIT_WATCHDOG: Duration = Duration::from_secs(5);
+const OVERLAY_SOUND_POLL: Duration = Duration::from_millis(150);
+const OVERLAY_SOUND_START_GRACE: Duration = Duration::from_millis(1500);
 use tray::{
     MENU_ID_ENGINE_DF3, MENU_ID_ENGINE_RNNOISE, MENU_ID_MUTE, MENU_ID_NOISE_REDUCTION,
     MENU_ID_QUIT, MENU_ID_SHOW_HIDE, TrayHandle, TrayVisualState,
@@ -426,11 +429,29 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
 
             args.telemetry.set_working_set_mb(memory::working_set_mb());
 
+            let mut overlay_host = overlay::OverlayHost::default();
+            let mut sound_watch_until: Option<Instant> = None;
+
             loop {
+                let sound_playing =
+                    overlay_host.is_enabled() && args.telemetry.any_sound_playing();
+                if sound_watch_until.is_some_and(|until| Instant::now() >= until) {
+                    sound_watch_until = None;
+                }
+                overlay_host.sync(&config, muted, sound_playing);
+                let overlay_poll = if overlay_host.is_enabled()
+                    && (sound_playing || sound_watch_until.is_some())
+                {
+                    tick(OVERLAY_SOUND_POLL)
+                } else {
+                    never()
+                };
+
                 select! {
                     recv(args.shutdown_rx) -> _ => {
                         break;
                     }
+                    recv(overlay_poll) -> _ => {}
                     recv(mem_tick) -> _ => {
                         if trim_countdown > 0 {
                             trim_countdown -= 1;
@@ -496,6 +517,10 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                     }
                                     EngineCommand::SetVoiceParams(p) => {
                                         config.voices = p.clamped();
+                                    }
+                                    EngineCommand::PlaySound(_) => {
+                                        sound_watch_until =
+                                            Some(Instant::now() + OVERLAY_SOUND_START_GRACE);
                                     }
                                     _ => {}
                                 }
@@ -600,6 +625,8 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                                 }
                             }
                             HotkeyEvent::PlaySound(sound_id) => {
+                                sound_watch_until =
+                                    Some(Instant::now() + OVERLAY_SOUND_START_GRACE);
                                 send_audio(EngineCommand::PlaySound(sound_id));
                                 if window_visible {
                                     egui_ctx.request_repaint();

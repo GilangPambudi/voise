@@ -52,7 +52,8 @@ Master needs system-wide clean microphone audio across **all Windows application
 | Global Shortcuts / Hotkeys (Mute, Push-to-Talk, Swap Preset, Hear Myself, Bring to Front) | **Phase 3 (MVP)** | System-wide via Windows Raw Input (`RIDEV_INPUTSINK`) so Push-to-Talk (`Q`) & `LAlt` combos work without swallowing game keys |
 | Soundboard (MP3/OGG/WAV playback, overlap/stop, Stop-all shortcut) | **Phase 5 (Post-MVP)** | Mixer `SFX` channel already pre-wired in MVP engine; per-sound shortcuts join `My shortcuts` |
 | Voice Lab / Custom DSP Effects (Pitch, Reverb, Compressor, DeEsser) | **Phase 6 (Post-MVP)** | Extensible `AudioProcessor` trait chain |
-| In-Game Overlay / Radial Wheel / Cloud Account / AI Voice Changer (ParamVC) | **Out of Scope** | Explicitly excluded to preserve <100 MB footprint and zero bloat |
+| Status Overlay (mute, active voice, playing sound; 8 anchors + X/Y offset, primary monitor) | **Post-MVP, Windows (2026-12-16)** | Master's call after an audit: native Win32 layered window, redraw on change only, no egui viewport, no game hooks; Linux later |
+| Radial Wheel / Cloud Account / AI Voice Changer (ParamVC) | **Out of Scope** | Explicitly excluded to preserve <100 MB footprint and zero bloat |
 
 ## 6. Release Scope
 

@@ -5,6 +5,7 @@ pub mod config;
 pub mod devices;
 pub mod dsp_params;
 pub mod output_guard;
+pub mod overlay;
 pub mod shortcuts;
 pub mod soundboard;
 pub mod telemetry;
@@ -19,6 +20,9 @@ pub use devices::{
 pub use dsp_params::{
     DenoiserEngine, EqParams, INTERNAL_FRAME_SAMPLES, INTERNAL_SAMPLE_RATE, MixerGains,
     NoiseGateParams, PresetId, ThemeMode,
+};
+pub use overlay::{
+    OverlayAnchor, OverlayConfig, OverlayView, ScreenRect, overlay_position,
 };
 pub use shortcuts::{KeyCode, KeyCombo, ModifierMask, PressedModifiers, ShortcutAction, ShortcutMap};
 pub use soundboard::{

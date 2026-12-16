@@ -1,12 +1,50 @@
 use crate::icons::draw_voice_icon;
 use crate::state::UiState;
-use crate::theme::{font_medium, font_mono_medium};
+use crate::theme::{ThemeTokens, font_medium, font_mono_medium};
 use crate::views::shortcuts_tab::poll_in_window_key_fallback;
+use crate::views::soundboard::{MENU_W, menu_heading, menu_row};
 use egui::{
-    Align2, CornerRadius, CursorIcon, Frame, Margin, Rect, ScrollArea, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Align2, CornerRadius, CursorIcon, Frame, Margin, Popup, PopupCloseBehavior, Rect, ScrollArea,
+    Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use voise_core::{EngineCommand, VoiceId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BadgeKind {
+    Recording,
+    Bound,
+    Add,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoiceMenuAction {
+    SetShortcut,
+    ClearShortcut,
+}
+
+fn voice_menu(
+    ui: &mut Ui,
+    tokens: &ThemeTokens,
+    voice: VoiceId,
+    has_shortcut: bool,
+) -> Option<VoiceMenuAction> {
+    ui.set_min_width(MENU_W);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let mut action = None;
+    menu_heading(ui, tokens, voice.display_name());
+    let label = if has_shortcut {
+        "Change shortcut"
+    } else {
+        "Add shortcut"
+    };
+    if menu_row(ui, tokens, label, None, false) {
+        action = Some(VoiceMenuAction::SetShortcut);
+    }
+    if has_shortcut && menu_row(ui, tokens, "Remove shortcut", None, true) {
+        action = Some(VoiceMenuAction::ClearShortcut);
+    }
+    action
+}
 
 const AVATAR: f32 = 76.0;
 const MIN_COL_W: f32 = 112.0;
@@ -66,18 +104,93 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     ),
                     vec2(col_w, CELL_H),
                 );
-                let resp = ui.interact(cell, ui.scope_id().with(("voice_cell", index)), Sense::click());
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                let active = state.config.active_voice == voice;
-                if resp.clicked() && !active {
-                    select_voice(state, voice);
-                }
-                let active = state.config.active_voice == voice;
+                let cell_id = ui.scope_id().with(("voice_cell", index));
+                let resp = ui.interact(cell, cell_id, Sense::click());
+                let pointer_in_cell = ui.rect_contains_pointer(cell);
+                let recording = state.recording_voice == Some(voice);
+                let bound = state
+                    .config
+                    .shortcuts
+                    .voice_bindings
+                    .get(&voice)
+                    .map(|combo| combo.display_string());
 
                 let center = pos2(cell.center().x, cell.top() + AVATAR * 0.5);
                 let avatar = Rect::from_center_size(center, vec2(AVATAR, AVATAR));
+
+                let badge = if recording {
+                    Some((BadgeKind::Recording, "Press keys…".to_owned()))
+                } else if let Some(text) = bound.clone() {
+                    Some((BadgeKind::Bound, text))
+                } else if pointer_in_cell {
+                    Some((BadgeKind::Add, "+ key".to_owned()))
+                } else {
+                    None
+                };
+
+                let mut badge_clicked = false;
+                let mut badge_hovered = false;
+                let badge_layout = badge.map(|(kind, text)| {
+                    let galley = ui.painter().layout_no_wrap(
+                        text,
+                        font_mono_medium(10.0),
+                        tokens.muted,
+                    );
+                    let size = galley.size() + vec2(10.0, 4.0);
+                    let rect = if kind == BadgeKind::Recording {
+                        Rect::from_min_size(
+                            pos2(center.x - size.x * 0.5, avatar.bottom() + 4.0 - size.y),
+                            size,
+                        )
+                    } else {
+                        Rect::from_min_size(
+                            pos2(avatar.right() + 6.0 - size.x, avatar.bottom() + 4.0 - size.y),
+                            size,
+                        )
+                    };
+                    let badge_resp = ui.interact(rect, cell_id.with("badge"), Sense::click());
+                    badge_hovered = badge_resp.hovered();
+                    badge_clicked = badge_resp.clicked();
+                    (kind, rect, galley)
+                });
+
+                if resp.hovered() || badge_hovered {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if badge_clicked {
+                    if recording {
+                        state.set_recording_voice(None);
+                    } else {
+                        state.set_recording_voice(Some(voice));
+                    }
+                }
+                let active = state.config.active_voice == voice;
+                if resp.clicked() && !badge_clicked && !active {
+                    select_voice(state, voice);
+                }
+
+                let chosen = Popup::context_menu(&resp)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| voice_menu(ui, &tokens, voice, bound.is_some()))
+                    .and_then(|response| response.inner);
+                match chosen {
+                    Some(VoiceMenuAction::SetShortcut) => {
+                        Popup::close_all(ui.ctx());
+                        state.set_recording_voice(Some(voice));
+                    }
+                    Some(VoiceMenuAction::ClearShortcut) => {
+                        Popup::close_all(ui.ctx());
+                        if state.recording_voice == Some(voice) {
+                            state.set_recording_voice(None);
+                        }
+                        state.config.shortcuts.clear_voice_binding(voice);
+                        state.shortcut_conflict_notice = None;
+                        state.mark_config_dirty();
+                    }
+                    None => {}
+                }
+                let active = state.config.active_voice == voice;
+
                 let painter = ui.painter();
                 if active {
                     painter.circle_stroke(
@@ -103,29 +216,26 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                     2.4,
                 );
 
-                if let Some(combo) = state.config.shortcuts.voice_bindings.get(&voice) {
-                    let galley = painter.layout_no_wrap(
-                        combo.display_string(),
-                        font_mono_medium(10.0),
-                        tokens.muted,
-                    );
-                    let size = galley.size() + vec2(10.0, 4.0);
-                    let badge = Rect::from_min_size(
-                        pos2(avatar.right() + 6.0 - size.x, avatar.bottom() + 4.0 - size.y),
-                        size,
-                    );
-                    painter.rect_filled(badge, CornerRadius::same(6), tokens.surface);
+                if let Some((kind, badge, galley)) = badge_layout {
+                    let (fill, border, text) = match kind {
+                        BadgeKind::Recording => (tokens.accent_soft, tokens.accent, tokens.accent),
+                        BadgeKind::Bound if badge_hovered => {
+                            (tokens.surface_hover, tokens.border, tokens.fg)
+                        }
+                        BadgeKind::Bound => (tokens.surface, tokens.border, tokens.muted),
+                        BadgeKind::Add if badge_hovered => {
+                            (tokens.surface_hover, tokens.accent, tokens.accent)
+                        }
+                        BadgeKind::Add => (tokens.surface, tokens.border, tokens.muted),
+                    };
+                    painter.rect_filled(badge, CornerRadius::same(6), fill);
                     painter.rect_stroke(
                         badge,
                         CornerRadius::same(6),
-                        Stroke::new(1.0, tokens.border),
+                        Stroke::new(1.0, border),
                         StrokeKind::Inside,
                     );
-                    painter.galley(
-                        pos2(badge.left() + 5.0, badge.top() + 2.0),
-                        galley,
-                        tokens.muted,
-                    );
+                    painter.galley(pos2(badge.left() + 5.0, badge.top() + 2.0), galley, text);
                 }
 
                 painter.text(

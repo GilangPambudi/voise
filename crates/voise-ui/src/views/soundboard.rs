@@ -28,7 +28,7 @@ const ART_H: f32 = 84.0;
 const NAME_H: f32 = 22.0;
 const CHIP_H: f32 = 28.0;
 const TILE_H: f32 = TILE_PAD + ART_H + 6.0 + NAME_H + 6.0 + CHIP_H + TILE_PAD;
-const MENU_W: f32 = 220.0;
+pub(crate) const MENU_W: f32 = 220.0;
 const THUMB_MAX: u32 = 320;
 const MAX_IMAGE_SIDE: u32 = 4096;
 const MAX_IMAGE_ALLOC: u64 = 96 * 1024 * 1024;
@@ -424,7 +424,7 @@ fn remove_sound(state: &mut UiState, id: &str) {
     state.mark_config_dirty();
 }
 
-fn menu_row(
+pub(crate) fn menu_row(
     ui: &mut Ui,
     tokens: &ThemeTokens,
     label: &str,
@@ -452,7 +452,7 @@ fn menu_row(
     resp.clicked()
 }
 
-fn menu_heading(ui: &mut Ui, tokens: &ThemeTokens, text: &str) {
+pub(crate) fn menu_heading(ui: &mut Ui, tokens: &ThemeTokens, text: &str) {
     ui.add_space(4.0);
     ui.label(
         RichText::new(text)

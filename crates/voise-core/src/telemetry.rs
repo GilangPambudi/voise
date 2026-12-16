@@ -62,6 +62,12 @@ impl AtomicTelemetry {
                 .any(|slot| slot.load(Ordering::Relaxed) == key)
     }
 
+    pub fn any_sound_playing(&self) -> bool {
+        self.playing_sounds
+            .iter()
+            .any(|slot| slot.load(Ordering::Relaxed) != 0)
+    }
+
     pub fn set_input_levels(&self, rms: f32, peak: f32) {
         self.input_rms_bits.store(rms.to_bits(), Ordering::Relaxed);
         self.input_peak_bits
@@ -137,7 +143,9 @@ mod tests {
     fn playing_sounds_publish_and_clear() {
         let tel = AtomicTelemetry::new();
         assert!(!tel.is_sound_playing(7));
+        assert!(!tel.any_sound_playing());
         tel.set_playing_sounds(&[7, 9]);
+        assert!(tel.any_sound_playing());
         assert!(tel.is_sound_playing(7));
         assert!(tel.is_sound_playing(9));
         assert!(!tel.is_sound_playing(0));
@@ -145,5 +153,6 @@ mod tests {
         assert!(!tel.is_sound_playing(7));
         tel.set_playing_sounds(&[]);
         assert!(!tel.is_sound_playing(9));
+        assert!(!tel.any_sound_playing());
     }
 }

@@ -3,6 +3,7 @@
 pub mod anim;
 pub mod file_picker;
 pub mod icons;
+pub mod overlay_art;
 pub mod state;
 pub mod theme;
 pub mod views;

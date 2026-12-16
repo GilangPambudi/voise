@@ -28,7 +28,9 @@ It started as a personal replacement for Voicemod's daily "Clean Mic" workflow, 
 4. **Clean Mic vocal chain.** High-pass, 3-band EQ, "air" shelf, speech-aware downward expander, level gain, compressor and soft limiter. The expander and gain follow the denoiser's own speech probability, so clicks between words are pushed down instead of being amplified.
 5. **System-wide virtual mic.** On Windows it routes to VB-Cable (`CABLE Input` to `CABLE Output`). On Linux it creates its own PipeWire source, `Voise Microphone`, with no extra driver. Any app can then use Voise as its microphone.
 6. **Daily-driver features.** Basic and Mixer modes, global shortcuts with push-to-talk, Hear Myself, mute, noise gate, Windows audio effects bypass (WASAPI raw mode), device hot-plug recovery, system tray, dark and light themes, and a built-in 10 second diagnostic recorder.
-7. **Built to stay real-time safe.** No allocation, locks, logging or I/O on the audio path; lock-free ring buffers between threads; MMCSS scheduling; watchdogs and back-off against device flapping.
+7. **Soundboard and voice changer.** Play sounds into the virtual mic and your headphones, switch between DSP voices (Deep, Chipmunk, Robot, Alien, Radio, Telephone, Cave, Echo), and give every sound and voice its own global shortcut, set straight from its button with a right-click.
+8. **Status overlay (Windows).** An optional, click-through pill on top of your games that shows whether the mic is muted, which voice is active and when a sound is playing. Pick one of 8 screen positions and nudge it in pixels. It is a native layered window that only redraws when something changes, and it stays out of Alt+Tab and the taskbar. It shows over borderless and windowed games; a game in exclusive fullscreen can cover it.
+9. **Built to stay real-time safe.** No allocation, locks, logging or I/O on the audio path; lock-free ring buffers between threads; MMCSS scheduling; watchdogs and back-off against device flapping.
 
 ## Measured against Voicemod
 
@@ -126,7 +128,7 @@ cargo test --workspace
 1. Close the remaining click gap with a dedicated transient suppressor.
 2. Lift very quiet speech like Voicemod does.
 3. Code-signed releases.
-4. Soundboard and voice effects.
+4. Status overlay on Linux.
 5. Run the Voicemod-style measurements on Linux as well.
 
 ## Credits

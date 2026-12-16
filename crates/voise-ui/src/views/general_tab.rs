@@ -1,12 +1,18 @@
 use crate::state::{DIAG_SECS, UiOutboundAction, UiState};
 use crate::theme::{ThemeTokens, font_medium, font_regular, font_semibold};
 use crate::widgets::cards::{
-    card_frame, ghost_button, helper_text, subtle_divider, two_column_row,
+    card_frame, dimmed_group, ghost_button, helper_text, subtle_divider, two_column_row,
 };
+use crate::widgets::slider::styled_slider;
 use crate::widgets::toggle::pill_switch;
-use egui::{Align, Align2, Color32, CornerRadius, Layout, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use egui::{
+    Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
+};
 use std::time::Duration;
 use voise_core::EngineCommand;
+use voise_core::OverlayAnchor;
+use voise_core::overlay::OVERLAY_OFFSET_LIMIT;
 
 fn toggle_row(
     ui: &mut Ui,
@@ -149,6 +155,152 @@ fn diagnostic_section(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, in
     helper_text(ui, tokens, helper);
 }
 
+fn anchor_picker(ui: &mut Ui, tokens: &ThemeTokens, anchor: &mut OverlayAnchor) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(132.0, 82.0), Sense::hover());
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, CornerRadius::same(10), tokens.surface_2);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    let inner = rect.shrink(9.0);
+    let cell = vec2(26.0, 16.0);
+    let mut changed = false;
+    for row in 0..3 {
+        for col in 0..3 {
+            let Some(candidate) = OverlayAnchor::from_grid_cell(row, col) else {
+                continue;
+            };
+            let center = pos2(
+                inner.left() + cell.x * 0.5 + (inner.width() - cell.x) * col as f32 * 0.5,
+                inner.top() + cell.y * 0.5 + (inner.height() - cell.y) * row as f32 * 0.5,
+            );
+            let spot = Rect::from_center_size(center, cell);
+            let resp = ui
+                .interact(spot, ui.scope_id().with(("overlay_anchor", row, col)), Sense::click())
+                .on_hover_text(candidate.display_name());
+            let selected = *anchor == candidate;
+            let enabled = ui.is_enabled();
+            if enabled && resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let (fill, border) = if selected {
+                (tokens.accent, tokens.accent)
+            } else if enabled && resp.hovered() {
+                (tokens.surface_hover, tokens.border)
+            } else {
+                (tokens.surface, tokens.border)
+            };
+            painter.rect_filled(spot, CornerRadius::same(5), fill);
+            painter.rect_stroke(
+                spot,
+                CornerRadius::same(5),
+                Stroke::new(1.0, border),
+                StrokeKind::Inside,
+            );
+            if resp.clicked() && !selected {
+                *anchor = candidate;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn offset_row(ui: &mut Ui, tokens: &ThemeTokens, label: &str, value: &mut i32) -> bool {
+    let mut changed = false;
+    let limit = OVERLAY_OFFSET_LIMIT as f32;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.allocate_ui_with_layout(vec2(112.0, 28.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_width(112.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .font(font_medium(13.0))
+                        .color(tokens.muted),
+                )
+                .truncate(),
+            );
+        });
+        let mut current = *value as f32;
+        let text = format!("{} px", *value);
+        if styled_slider(ui, tokens, &mut current, -limit..=limit, &text, 64.0, 28.0).changed() {
+            let next = current.round() as i32;
+            if next != *value {
+                *value = next;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+fn overlay_card(ui: &mut Ui, state: &mut UiState, tokens: &ThemeTokens, inner_w: f32) {
+    ui.label(
+        egui::RichText::new("Overlay")
+            .font(font_semibold(14.0))
+            .color(tokens.fg),
+    );
+
+    if toggle_row(
+        ui,
+        tokens,
+        "Status overlay",
+        "Shows mute, the active voice and playing sounds on top of your games. Not in Alt+Tab, clicks pass through.",
+        &mut state.config.overlay.enabled,
+    ) {
+        state.mark_config_dirty();
+    }
+
+    subtle_divider(ui, tokens, inner_w);
+
+    let enabled = state.config.overlay.enabled;
+    dimmed_group(ui, enabled, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            if anchor_picker(ui, tokens, &mut state.config.overlay.anchor) {
+                state.mark_config_dirty();
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(
+                    egui::RichText::new("Position")
+                        .font(font_semibold(13.5))
+                        .color(tokens.fg),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} of the main screen",
+                        state.config.overlay.anchor.display_name()
+                    ))
+                    .font(font_regular(12.5))
+                    .color(tokens.muted),
+                );
+                ui.add_space(4.0);
+                let moved =
+                    state.config.overlay.offset_x != 0 || state.config.overlay.offset_y != 0;
+                ui.add_enabled_ui(moved, |ui| {
+                    if ghost_button(ui, tokens, "Reset offset") {
+                        state.config.overlay.offset_x = 0;
+                        state.config.overlay.offset_y = 0;
+                        state.mark_config_dirty();
+                    }
+                });
+            });
+        });
+
+        if offset_row(ui, tokens, "Move left / right", &mut state.config.overlay.offset_x) {
+            state.mark_config_dirty();
+        }
+        if offset_row(ui, tokens, "Move up / down", &mut state.config.overlay.offset_y) {
+            state.mark_config_dirty();
+        }
+    });
+}
+
 pub fn show(ui: &mut Ui, state: &mut UiState) {
     let tokens = state.tokens;
 
@@ -262,6 +414,14 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
     );
 
     let inner_w = (ui.available_width() - 34.0).max(160.0);
+    if cfg!(target_os = "windows") {
+        card_frame(&tokens).show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.spacing_mut().item_spacing.y = 12.0;
+            overlay_card(ui, state, &tokens, inner_w);
+        });
+    }
+
     card_frame(&tokens).show(ui, |ui| {
         ui.set_width(inner_w);
         ui.spacing_mut().item_spacing.y = 12.0;

@@ -1,4 +1,5 @@
 use crate::dsp_params::{DenoiserEngine, EqParams, MixerGains, NoiseGateParams, PresetId, ThemeMode};
+use crate::overlay::OverlayConfig;
 use crate::shortcuts::ShortcutMap;
 use crate::soundboard::{SoundEntry, sanitize_sounds};
 use crate::voices::{VoiceId, VoiceParams};
@@ -49,6 +50,7 @@ pub struct VoiseConfig {
     pub active_voice: VoiceId,
     pub last_voice: VoiceId,
     pub voices: VoiceParams,
+    pub overlay: OverlayConfig,
 }
 
 fn default_last_voice() -> VoiceId {
@@ -82,6 +84,7 @@ impl Default for VoiseConfig {
             active_voice: VoiceId::Clean,
             last_voice: default_last_voice(),
             voices: VoiceParams::default(),
+            overlay: OverlayConfig::default(),
         }
     }
 }
@@ -107,6 +110,7 @@ impl VoiseConfig {
         self.flat_eq = self.flat_eq.clamped();
         self.mixer = self.mixer.clamped();
         self.voices = self.voices.clamped();
+        self.overlay = self.overlay.clamped();
         if !self.active_voice.is_clean() {
             self.last_voice = self.active_voice;
         } else if self.last_voice.is_clean() {
