@@ -174,7 +174,7 @@ impl OverlayArt {
             )),
             ..Default::default()
         };
-        let output = ctx.run_pass(input, |ctx| {
+        let mut output = ctx.run_pass(input, |ctx| {
             let painter = ctx.layer_painter(LayerId::background());
             for (index, &slot) in slots.iter().enumerate() {
                 let rect = Rect::from_min_size(
@@ -184,6 +184,7 @@ impl OverlayArt {
                 draw_slot(&painter, &tokens, slot, rect, scale);
             }
         });
+        output.textures_delta.clear();
         let primitives = Tessellator::new(1.0, TessellationOptions::default(), [1, 1], Vec::new())
             .tessellate_shapes(output.shapes);
         let canvas = rasterize(&primitives, canvas_w, canvas_h);
