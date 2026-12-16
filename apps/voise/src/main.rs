@@ -352,6 +352,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
             let mut window_visible = args.window_visible;
             let mut muted = false;
             let mut hear_myself = false;
+            let mut ptt_held = false;
             let mut trim_countdown: u8 = 3;
             let audio = args.audio;
             let tray = args.tray;
@@ -438,7 +439,8 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                 if sound_watch_until.is_some_and(|until| Instant::now() >= until) {
                     sound_watch_until = None;
                 }
-                overlay_host.sync(&config, muted, sound_playing);
+                let shown_muted = muted && !(ptt_held && config.ptt_overrides_mute);
+                overlay_host.sync(&config, shown_muted, sound_playing);
                 let overlay_poll = if overlay_host.is_enabled()
                     && (sound_playing || sound_watch_until.is_some())
                 {
@@ -618,6 +620,7 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                         };
                         match ev {
                             HotkeyEvent::PttChanged(active) => {
+                                ptt_held = active;
                                 send_audio(EngineCommand::SetPushToTalkActive(active));
                                 let _ = args.host_sync_tx.try_send(HostUiSync::SetPttActive(active));
                                 if window_visible {

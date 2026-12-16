@@ -267,7 +267,10 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
         voice_fg,
         2.0,
     );
-    if state.muted {
+    let talking_through_mute =
+        state.muted && state.ptt_active && state.config.ptt_overrides_mute;
+    let shown_muted = state.muted && !talking_through_mute;
+    if shown_muted {
         let badge = pos2(mute_rect.right() - 6.0, mute_rect.top() + 6.0);
         painter.circle_filled(badge, 10.0, tokens.surface);
         painter.circle_filled(badge, 8.0, tokens.red);
@@ -297,7 +300,7 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
         1.9,
     );
 
-    let is_active = state.config.engine_power && !state.muted;
+    let is_active = state.config.engine_power && !shown_muted;
     let dot_color = if is_active {
         tokens.green
     } else {
@@ -305,7 +308,9 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
     };
     let status_text = if !state.config.engine_power {
         "Off · Raw mic goes straight through".to_owned()
-    } else if state.muted {
+    } else if talking_through_mute {
+        format!("Talking (push to talk) · {}", active_voice.display_name())
+    } else if shown_muted {
         format!("Muted · {}", active_voice.display_name())
     } else {
         let denoiser = if state.config.noise_reduction_enabled {
