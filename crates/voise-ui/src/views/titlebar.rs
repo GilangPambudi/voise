@@ -83,7 +83,7 @@ pub fn show(ui: &mut Ui, state: &mut UiState) {
                         snap.active_latency_ms
                     );
                     let dot_active = state.config.engine_power
-                        && !state.muted
+                        && !state.shown_muted()
                         && matches!(state.route_status, RouteStatus::Active);
                     let dot_color = if dot_active {
                         tokens.green

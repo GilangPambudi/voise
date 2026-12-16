@@ -267,9 +267,8 @@ pub fn show_inline(ui: &mut Ui, state: &mut UiState) {
         voice_fg,
         2.0,
     );
-    let talking_through_mute =
-        state.muted && state.ptt_active && state.config.ptt_overrides_mute;
-    let shown_muted = state.muted && !talking_through_mute;
+    let talking_through_mute = state.talking_through_mute();
+    let shown_muted = state.shown_muted();
     if shown_muted {
         let badge = pos2(mute_rect.right() - 6.0, mute_rect.top() + 6.0);
         painter.circle_filled(badge, 10.0, tokens.surface);

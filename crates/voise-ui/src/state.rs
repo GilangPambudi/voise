@@ -456,6 +456,14 @@ impl UiState {
         }
     }
 
+    pub fn talking_through_mute(&self) -> bool {
+        self.muted && self.ptt_active && self.config.ptt_overrides_mute
+    }
+
+    pub fn shown_muted(&self) -> bool {
+        self.muted && !self.talking_through_mute()
+    }
+
     pub fn apply_host_sync(&mut self, msg: HostUiSync) -> bool {
         match msg {
             HostUiSync::SetEnginePower(power) => {

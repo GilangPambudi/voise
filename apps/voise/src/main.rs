@@ -621,6 +621,9 @@ fn spawn_coordinator(args: CoordinatorArgs) -> thread::JoinHandle<()> {
                         match ev {
                             HotkeyEvent::PttChanged(active) => {
                                 ptt_held = active;
+                                if muted && config.ptt_overrides_mute {
+                                    sync_tray(&config, !active);
+                                }
                                 send_audio(EngineCommand::SetPushToTalkActive(active));
                                 let _ = args.host_sync_tx.try_send(HostUiSync::SetPttActive(active));
                                 if window_visible {

@@ -132,7 +132,7 @@ pub fn input_meter(ui: &mut Ui, state: &mut UiState, width: f32) {
                 level,
                 &mut state.meter_peak_hold,
                 dt_secs,
-                state.muted,
+                state.shown_muted(),
             );
         },
     );
