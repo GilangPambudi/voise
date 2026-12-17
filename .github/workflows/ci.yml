@@ -18,6 +18,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  release-check:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check whether this main push is a new release
+        id: check
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          tag="stable-${version}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ] && [ -f ".github/release-notes/${tag}.md" ]; then
+            if [ -z "$(git ls-remote --tags origin "refs/tags/${tag}")" ]; then
+              release=true
+            fi
+          fi
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+          echo "version ${version}, tag ${tag}, release ${release}"
+
   windows-lint:
     runs-on: windows-latest
     steps:
@@ -40,6 +64,7 @@ jobs:
 
   windows-exe:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: release-check
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -49,7 +74,7 @@ jobs:
         id: profile
         shell: pwsh
         run: |
-          $full = "${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release_build) }}"
+          $full = "${{ startsWith(github.ref, 'refs/tags/') || needs.release-check.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.release_build) }}"
           if ($full -eq "true") {
             "args=--release" >> $env:GITHUB_OUTPUT
             "dir=release" >> $env:GITHUB_OUTPUT
@@ -98,8 +123,8 @@ jobs:
           retention-days: 14
 
   github-release:
-    if: startsWith(github.ref, 'refs/tags/stable-')
-    needs: [windows-exe, windows-lint, windows-test, linux-arch]
+    if: startsWith(github.ref, 'refs/tags/stable-') || needs.release-check.outputs.release == 'true'
+    needs: [release-check, windows-exe, windows-lint, windows-test, linux-arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -116,7 +141,7 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || needs.release-check.outputs.tag }}
         run: |
           notes=".github/release-notes/${TAG}.md"
           version="${TAG#stable-}"
@@ -127,9 +152,9 @@ jobs:
           fi
           assets=(release/voise.exe "$installer" "$installer.sha256")
           if [ -f "$notes" ]; then
-            gh release create "$TAG" "${assets[@]}" --title "Voise Stable ${version}" --notes-file "$notes" --latest
+            gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" --title "Voise Stable ${version}" --notes-file "$notes" --latest
           else
-            gh release create "$TAG" "${assets[@]}" --title "Voise Stable ${version}" --generate-notes --latest
+            gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" --title "Voise Stable ${version}" --generate-notes --latest
           fi
 
   windows-test:
