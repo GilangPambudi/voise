@@ -1,4 +1,4 @@
-Sixth stable build of Voise for Windows: a status overlay, voice shortcuts from the voice grid, and push to talk that works while muted.
+Stable 5.1.0 of Voise for Windows: a status overlay, voice shortcuts from the voice grid, and push to talk that works while muted.
 
 ## What's new since Stable 5.0.0
 
@@ -8,10 +8,10 @@ Sixth stable build of Voise for Windows: a status overlay, voice shortcuts from 
 
 ## Install
 
-1. Download `VoiseSetup-6.0.0.exe` below and run it. It updates an existing install in place and keeps your settings.
+1. Download `VoiseSetup-5.1.0.exe` below and run it. It updates an existing install in place and keeps your settings.
 2. New to Voise? Tick the VB-CABLE option if you don't have it yet, set `CABLE Input` and `CABLE Output` to 48 kHz in Windows sound settings, then choose `CABLE Output (VB-Audio Virtual Cable)` (or `Voise Microphone`) as the input in Discord, Zoom, OBS or your game.
 
-Prefer no installer? `voise.exe` below is the portable build. `VoiseSetup-6.0.0.exe.sha256` holds the installer's checksum.
+Prefer no installer? `voise.exe` below is the portable build. `VoiseSetup-5.1.0.exe.sha256` holds the installer's checksum.
 
 ## Known gaps
 

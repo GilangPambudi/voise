@@ -48,6 +48,7 @@ This file governs **every AI agent, coordinator, orchestrator, and worker** touc
 5. **Git Discipline:**
    - Voise only (Master, 2026-12-10): commit and push directly without asking for confirmation. Write the message to a file and use `git commit -F`.
    - Never add `Co-Authored-By` or AI trailers to commit messages.
+   - Release versions follow semver (Master, 2026-12-17): before every release, check what changed since the last stable tag. Breaking change (settings lost, behaviour removed, new requirement) = major; new features that keep everything working = minor; fixes only = patch. Tell Master which one and why.
    - Always check `git status -sb` before and after edits.
 6. **Mandatory Checkpoint Update:** After finishing any milestone, contract change, or debugging discovery, update `CHECKPOINT.md` before finishing your turn.
 7. **Checkpoint Immediately (Master, 2026-12-10):** Write every finding, measurement, decision, agent result and next step into `CHECKPOINT.md` (Session Handoff block) the moment it happens, not at the end of the turn, so nothing is lost on compaction, crash or BSOD.
